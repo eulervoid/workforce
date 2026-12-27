@@ -3168,7 +3168,10 @@ actions write the same events as the commands. Four tabs, each a list with a det
   bundle, each bundle is a row of its own with its state, priority and progress, its members under
   it; its detail is `wf bundle show`, and the keys that move, edit and comment act on it (`n` on it
   writes a new task in it). A hold on the workforce or the device shows as a line above the tabs.
-* **Agents:** this week's numbers, and each agent's load and sessions. `n` writes a new agent and `e`
+* **Agents:** the summary of `wf stats` (section 11), and each agent's load, the figures and bars of its
+  line in `wf stats`, and its sessions. The same code draws both, and the figures in an agent's detail.
+  The summary takes at most half of the height; its last lines give way, and its footnote then goes
+  below the agents. `n` writes a new agent and `e`
   edits one of the principal's, in the drafts of `wf agent add` and `edit`. `E` opens its edit menu:
   model, harness, start, permissions, roles, capabilities, sessions here, and the instructions in the
   draft. Each change is one `AgentDefined` that changes only its field, on the agent as it is by then;

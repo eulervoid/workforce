@@ -1,4 +1,5 @@
-//! What the work took and used: the counts line of a task, and `wf stats`.
+//! What the work took and used: the counts line of a task, `wf stats`, and its figures in the
+//! dashboard and in the detail of an agent.
 
 use anstyle::Style;
 use comfy_table::{CellAlignment, ContentArrangement, Table};
@@ -8,14 +9,20 @@ use super::table::table;
 use super::text::*;
 use crate::theme;
 use crate::view::*;
-use wf_core::stats::{CheckStats, ProjectStats, TaskStats, TaskTime, TimeStats, UsageStats};
+use wf_core::stats::{
+    AgentStats, CheckStats, ProjectStats, TaskStats, TaskTime, TimeStats, UsageStats,
+};
 
 const NOTHING_WORKED_ON: &str = "no tasks were worked on\n";
 
-/// The columns the label of a line of the summary takes, its indent included.
-const LABEL_WIDTH: usize = 14;
+/// The columns the label of a line of the summary takes.
+const LABEL_WIDTH: usize = 12;
 const TIME_BAR_WIDTH: usize = 24;
+/// Below this, the bar of the time goes on a line without the times beside it, or is left out.
+const LEAST_TIME_BAR_WIDTH: usize = 8;
 const SHARE_BAR_WIDTH: usize = 26;
+/// Below this, the bar that compares the agents is left out.
+const LEAST_SHARE_BAR_WIDTH: usize = 4;
 const AGENT_TIME_BAR_WIDTH: usize = 12;
 
 /// `wf stats`: how this week went and what all sessions used, then a line with bars for each
@@ -30,20 +37,9 @@ fn stats_for(view: &StatsView, width: Option<usize>) -> String {
         return NOTHING_WORKED_ON.to_string();
     }
     let usage = &view.workforce.usage;
-    let continued = " ".repeat(LABEL_WIDTH);
     let mut out = String::new();
-    for (label, text) in [
-        ("this week", Some(week_summary(&view.workforce))),
-        ("quality", quality_summary(&view.workforce)),
-        ("used", Some(used_summary(usage))),
-        ("time", time_summary(usage)),
-        ("commands", top_commands(&usage.time.by_command)),
-    ] {
-        if let Some(text) = text {
-            let label = format!("  {label:<room$}", room = LABEL_WIDTH - 2);
-            let line = format!("{}{text}", paint(theme::text_dimmed(), label));
-            out.push_str(&format!("{}\n", fill(&line, width, &continued)));
-        }
+    for line in stats_summary(&view.workforce, width.map(|width| width.saturating_sub(2))) {
+        out.push_str(&indented_rows(&line, "  "));
     }
     out.push('\n');
     for line in agent_lines(view, width) {
@@ -52,8 +48,84 @@ fn stats_for(view: &StatsView, width: Option<usize>) -> String {
     let more = "  wf stats agents · wf stats tasks for the full tables";
     let more = paint(theme::text_dimmed(), more);
     out.push_str(&format!("\n{}\n", fill(&more, width, "  ")));
-    out.push_str(&footnote(usage, width));
+    out.push_str(&footnote_below(usage, width));
     out
+}
+
+/// How this week went and what all sessions used, a text for each label, which has several rows
+/// when `width` is too narrow for one. What matters most comes first, so a caller with little
+/// room leaves out the last ones. The [`stats_footnote`] names what a `*` leaves out.
+pub fn stats_summary(stats: &ProjectStats, width: Option<usize>) -> Vec<String> {
+    if stats.usage.counted + stats.usage.uncounted == 0 {
+        return vec![dimmed(NOTHING_WORKED_ON.trim_end())];
+    }
+    let mut lines = vec![labelled("this week", week_parts(stats), width)];
+    let quality = quality_parts(stats);
+    if !quality.is_empty() {
+        lines.push(labelled("quality", quality, width));
+    }
+    lines.extend(usage_lines(&stats.usage, width));
+    lines
+}
+
+/// The lines `used`, `time` and `commands` of the summary, those with something to say. Nothing
+/// without sessions.
+pub(super) fn usage_lines(usage: &UsageStats, width: Option<usize>) -> Vec<String> {
+    if usage.counted + usage.uncounted == 0 {
+        return Vec::new();
+    }
+    let mut lines = vec![labelled("used", used_parts(usage), width)];
+    lines
+        .extend(time_summary(usage, text_room(width)).map(|time| with_label("time", &time, width)));
+    lines.extend(
+        top_commands(&usage.time.by_command)
+            .map(|commands| with_label("commands", &commands, width)),
+    );
+    lines
+}
+
+/// What the label of a line of the summary leaves of `width`.
+fn text_room(width: Option<usize>) -> Option<usize> {
+    width.map(|width| width.saturating_sub(LABEL_WIDTH))
+}
+
+fn labelled(label: &str, parts: Vec<String>, width: Option<usize>) -> String {
+    with_label(label, &joined(&parts, text_room(width)), width)
+}
+
+/// `text` after its label, wrapped beside it to `width`.
+fn with_label(label: &str, text: &str, width: Option<usize>) -> String {
+    let continued = format!("\n{}", " ".repeat(LABEL_WIDTH));
+    let label = dimmed(&format!("{label:<LABEL_WIDTH$}"));
+    // Its rows are filled before they are indented: `fill` gives a row after a line break the
+    // whole width.
+    let rows = fill(text, text_room(width), "").replace('\n', &continued);
+    format!("{label}{rows}")
+}
+
+/// `parts` with ` · ` between them, or a line break where the next does not fit into `room`.
+fn joined(parts: &[String], room: Option<usize>) -> String {
+    let mut out = String::new();
+    let mut used = 0;
+    for part in parts {
+        let width = crate::text::display_width(part);
+        if out.is_empty() {
+            used = width;
+        } else if room.is_some_and(|room| used + 3 + width > room) {
+            out.push('\n');
+            used = width;
+        } else {
+            out.push_str(&dimmed(" · "));
+            used += 3 + width;
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// Each row of `text` after `indent`, with a line break at its end.
+fn indented_rows(text: &str, indent: &str) -> String {
+    text.lines().map(|row| format!("{indent}{row}\n")).collect()
 }
 
 /// `wf stats agents`: every figure of each agent, in the order of the summary.
@@ -98,7 +170,7 @@ fn agent_stats_for(view: &StatsView, width: Option<usize>) -> String {
         TextColumn::First(names),
         width,
     );
-    format!("{table}\n{}", footnote(&view.workforce.usage, width))
+    format!("{table}\n{}", footnote_below(&view.workforce.usage, width))
 }
 
 /// `wf stats tasks`: every task that had sessions, in the order of the view.
@@ -147,7 +219,7 @@ fn task_stats_table_for(view: &StatsView, width: Option<usize>) -> String {
         TextColumn::Last(titles.collect()),
         width,
     );
-    format!("{table}\n{}", footnote(&view.workforce.usage, width))
+    format!("{table}\n{}", footnote_below(&view.workforce.usage, width))
 }
 
 /// The column of a table of figures that gives way when the terminal is too narrow.
@@ -394,10 +466,15 @@ fn only_time_uncounted(usage: &UsageStats) -> usize {
     usage.time.uncounted.saturating_sub(usage.uncounted)
 }
 
+/// The [`stats_footnote`] after a blank line, or nothing.
+fn footnote_below(usage: &UsageStats, width: Option<usize>) -> String {
+    stats_footnote(usage, width).map_or(String::new(), |footnote| format!("\n{footnote}\n"))
+}
+
 /// `* leaves out 21 turns without tokens, 10 turns without cost, 4 sessions not counted yet · costs
-/// are the harness's estimates`: all that the figures with a `*` leave out, after a blank line.
-/// Empty when they leave nothing out.
-fn footnote(usage: &UsageStats, width: Option<usize>) -> String {
+/// are the harness's estimates`: all that the figures with a `*` leave out. `None` when they leave
+/// nothing out.
+pub fn stats_footnote(usage: &UsageStats, width: Option<usize>) -> Option<String> {
     let mut left_out = Vec::new();
     if usage.turns_without_tokens > 0 {
         let turns = count(usage.turns_without_tokens as usize, "turn", "turns");
@@ -419,7 +496,7 @@ fn footnote(usage: &UsageStats, width: Option<usize>) -> String {
         ));
     }
     if left_out.is_empty() {
-        return String::new();
+        return None;
     }
     let mut text = format!(" leaves out {}", left_out.join(", "));
     if !usage.cost.is_empty() {
@@ -430,7 +507,7 @@ fn footnote(usage: &UsageStats, width: Option<usize>) -> String {
         paint(theme::attention(), "*"),
         paint(theme::text_dimmed(), text)
     );
-    format!("\n{}\n", fill(&line, width, "  "))
+    Some(fill(&line, width, "  "))
 }
 
 fn dimmed(text: &str) -> String {
@@ -442,7 +519,7 @@ fn bold(text: impl std::fmt::Display) -> String {
 }
 
 /// `43 done · 33m start to done · $3.39 a task · 1 done task of unknown cost`.
-fn week_summary(stats: &ProjectStats) -> String {
+fn week_parts(stats: &ProjectStats) -> Vec<String> {
     let done = crate::text::count(stats.done_lately as u64);
     let done = match stats.done_lately {
         0 => bold(done),
@@ -461,12 +538,12 @@ fn week_summary(stats: &ProjectStats) -> String {
         let items = count(stats.done_cost_unknown, "done task", "done tasks");
         parts.push(dimmed(&format!("{items} of unknown cost")));
     }
-    parts.join(&dimmed(" · "))
+    parts
 }
 
-/// `2 of 110 attempts failed · 21 of 98 done tasks sent back this week`. `None` when no attempt
-/// ended and no task was done in it.
-fn quality_summary(stats: &ProjectStats) -> Option<String> {
+/// `2 of 110 attempts failed · 21 of 98 done tasks sent back this week`. Empty when no
+/// attempt ended and no task was done in it.
+fn quality_parts(stats: &ProjectStats) -> Vec<String> {
     let mut parts = Vec::new();
     if stats.attempts_lately > 0 {
         let failed = failed_figure(stats.failed_attempts_lately as u64);
@@ -485,13 +562,16 @@ fn quality_summary(stats: &ProjectStats) -> Option<String> {
             dimmed(&format!("of {done} sent back"))
         ));
     }
-    (!parts.is_empty()).then(|| format!("{} {}", parts.join(&dimmed(" · ")), dimmed("this week")))
+    if let Some(last) = parts.last_mut() {
+        last.push_str(&format!(" {}", dimmed("this week")));
+    }
+    parts
 }
 
 /// `$1,068.28* · 2.2B* tokens · 22,431 tool calls, 504 failed`.
-fn used_summary(usage: &UsageStats) -> String {
+fn used_parts(usage: &UsageStats) -> Vec<String> {
     if usage.counted == 0 {
-        return dimmed("not counted yet");
+        return vec![dimmed("not counted yet")];
     }
     let mut parts = Vec::new();
     if !usage.cost.is_empty() {
@@ -513,30 +593,53 @@ fn used_summary(usage: &UsageStats) -> String {
         tool_calls.push_str(&format!("{} {failed} {}", dimmed(","), dimmed("failed")));
     }
     parts.push(tool_calls);
-    parts.join(&dimmed(" · "))
+    parts
 }
 
-/// `4d 13h  ██████████░░░░░░░░░░░░░░  █ model 1d 20h · ░ tools 2d 17h`. `None` when no session was
-/// counted.
-fn time_summary(usage: &UsageStats) -> Option<String> {
+/// `4d 13h  ██████████░░░░░░░░░░░░░░  █ model 1d 20h · ░ tools 2d 17h`. Too narrow a `room`
+/// shrinks the bar, then puts what it splits into below it. `None` when no session was counted.
+fn time_summary(usage: &UsageStats, room: Option<usize>) -> Option<String> {
     if usage.counted == 0 {
         return None;
     }
-    let total = turn_time_figure(usage).styled(theme::text_bold());
-    let bar = match usage.time.counted {
-        0 => String::new(),
-        _ => format!("{}  ", time_bar(&usage.time, TIME_BAR_WIDTH)),
+    let total = turn_time_figure(usage)
+        .styled(theme::text_bold())
+        .to_string();
+    let part =
+        |style, block, name, figure| format!("{} {} {figure}", paint(style, block), dimmed(name));
+    let split = [
+        part(
+            theme::model_time(),
+            MODEL_BLOCK,
+            "model",
+            model_time_figure(usage),
+        ),
+        part(
+            theme::tool_time(),
+            TOOLS_BLOCK,
+            "tools",
+            tool_time_figure(usage),
+        ),
+    ];
+    // The bar after the total and two spaces, `taken` columns of the room being for others.
+    let bar = |taken: usize| {
+        let width = room.map_or(TIME_BAR_WIDTH, |room| {
+            room.saturating_sub(taken + 2).min(TIME_BAR_WIDTH)
+        });
+        (usage.time.counted > 0 && width >= LEAST_TIME_BAR_WIDTH)
+            .then(|| format!("  {}", time_bar(&usage.time, width)))
     };
-    Some(format!(
-        "{total}  {bar}{} {} {}{}{} {} {}",
-        paint(theme::model_time(), MODEL_BLOCK),
-        dimmed("model"),
-        model_time_figure(usage),
-        dimmed(" · "),
-        paint(theme::tool_time(), TOOLS_BLOCK),
-        dimmed("tools"),
-        tool_time_figure(usage),
-    ))
+    let total_width = crate::text::display_width(&total);
+    let split_line = joined(&split, None);
+    let whole_width = total_width + 2 + crate::text::display_width(&split_line);
+    if let Some(bar) = bar(whole_width) {
+        return Some(format!("{total}{bar}  {split_line}"));
+    }
+    if usage.time.counted == 0 && room.is_none_or(|room| whole_width <= room) {
+        return Some(format!("{total}  {split_line}"));
+    }
+    let bar = bar(total_width).unwrap_or_default();
+    Some(format!("{total}{bar}\n{}", joined(&split, room)))
 }
 
 const MODEL_BLOCK: &str = "█";
@@ -609,143 +712,229 @@ impl<'a> AgentOrder<'a> {
     }
 }
 
-/// The bars of the agent lines, by how much room there is.
+/// Which figures the line of an agent has, by how much room there is, with the columns of the bar
+/// that compares the agents.
 #[derive(Clone, Copy)]
-enum AgentBars {
-    ShareAndTime,
-    Share,
-    None,
+enum AgentColumns {
+    ShareAndTimeBars(usize),
+    ShareBar(usize),
+    WithoutBars,
+    /// Only the cost with its bar, and the time.
+    CostAndTimeWithBar(usize),
+    /// Only the cost and the time.
+    CostAndTime,
 }
 
-/// `@ada/betty  $439.54* ██████████ 1d 18h █████░░░░░░░  251 sessions  6 failed` for each agent.
-/// Too narrow a `width` takes the bar of the time first, then that of the share, then the start of
-/// the names.
-fn agent_lines(view: &StatsView, width: Option<usize>) -> Vec<String> {
-    let order = AgentOrder::of(&view.workforce.usage);
-    let agents = order.sorted(&view.agents);
-    let most = agents
-        .iter()
-        .map(|agent| order.measure(&agent.stats.usage))
-        .max()
-        .unwrap_or(0);
-    let figures = |figure: fn(&AgentStatsView) -> Figure| {
-        column(agents.iter().map(|agent| figure(agent)).collect())
-    };
-    let costs = figures(|agent| cost_figure(&agent.stats.usage));
-    let times = figures(|agent| turn_time_figure(&agent.stats.usage));
-    let sessions = figures(|agent| Figure::plain(agent.stats.sessions));
-    // The `*` of the count goes after its unit, so that no gap is left where there is none.
-    let units: Vec<String> = agents
-        .iter()
-        .map(|agent| {
-            let unit = match agent.stats.sessions {
-                1 => "session",
-                _ => "sessions",
-            };
-            Figure::new(theme::text_dimmed(), unit.to_string())
-                .leaving_out(agent.stats.usage.uncounted > 0)
-                .to_string()
-        })
-        .collect();
-    let units_width = widest(&units);
-    let failures = aligned_right(
-        agents
-            .iter()
-            .map(|agent| match agent.stats.failed {
-                0 => String::new(),
-                failed => format!("{} {}", failed_figure(failed as u64), dimmed("failed")),
-            })
-            .collect(),
-    );
-    let names: Vec<String> = agents.iter().map(|agent| agent.agent.clone()).collect();
+/// The figures and the bars that compare agents, a row for each, in columns below each other.
+struct AgentFigures {
+    rows: Vec<AgentRow>,
+    /// What the highest bar stands for.
+    most: u64,
+}
 
-    let lines = |names: &[String], bars: AgentBars| -> Vec<String> {
-        let names_width = widest(names);
-        agents
+/// The figures of one agent, padded to their columns.
+struct AgentRow {
+    /// What the bar compares.
+    measure: u64,
+    cost: String,
+    time: String,
+    split: TimeStats,
+    sessions: String,
+    failed: String,
+}
+
+impl AgentFigures {
+    fn new(order: &AgentOrder, agents: &[&AgentStats]) -> Self {
+        let figures = |figure: fn(&AgentStats) -> Figure| {
+            column(agents.iter().map(|agent| figure(agent)).collect())
+        };
+        let costs = figures(|agent| cost_figure(&agent.usage));
+        let times = figures(|agent| turn_time_figure(&agent.usage));
+        let sessions = figures(|agent| Figure::plain(agent.sessions));
+        // The `*` of the count goes after its unit, so that no gap is left where there is none.
+        let units: Vec<String> = agents
             .iter()
-            .enumerate()
-            .map(|(row, agent)| {
-                let usage = &agent.stats.usage;
-                let share = || share_bar(order.measure(usage), most, SHARE_BAR_WIDTH);
-                let (cost, time) = (&costs[row], &times[row]);
-                let figures = match bars {
-                    AgentBars::ShareAndTime => {
-                        let split = time_bar(&usage.time, AGENT_TIME_BAR_WIDTH);
-                        format!("{cost} {} {time} {split}", share())
-                    }
-                    AgentBars::Share => format!("{cost} {} {time}", share()),
-                    AgentBars::None => format!("{cost}  {time}"),
+            .map(|agent| {
+                let unit = match agent.sessions {
+                    1 => "session",
+                    _ => "sessions",
                 };
-                let name = &names[row];
-                let padding = names_width - crate::text::display_width(name);
-                let unit = &units[row];
-                let line = format!(
-                    "  {}{}  {figures}  {} {}{}  {}",
-                    paint(theme::agent(), name),
-                    " ".repeat(padding),
-                    sessions[row],
-                    unit,
-                    " ".repeat(units_width - crate::text::display_width(unit)),
-                    failures[row]
-                );
+                Figure::new(theme::text_dimmed(), unit.to_string())
+                    .leaving_out(agent.usage.uncounted > 0)
+                    .to_string()
+            })
+            .collect();
+        let units_width = widest(&units);
+        let failures = aligned_right(
+            agents
+                .iter()
+                .map(|agent| match agent.failed {
+                    0 => String::new(),
+                    failed => format!("{} {}", failed_figure(failed as u64), dimmed("failed")),
+                })
+                .collect(),
+        );
+        let rows: Vec<AgentRow> = agents
+            .iter()
+            .zip(costs)
+            .zip(times)
+            .zip(sessions.iter().zip(&units))
+            .zip(failures)
+            .map(|((((agent, cost), time), (sessions, unit)), failed)| {
+                let padding = units_width - crate::text::display_width(unit);
+                AgentRow {
+                    measure: order.measure(&agent.usage),
+                    cost,
+                    time,
+                    split: agent.usage.time.clone(),
+                    sessions: format!("{sessions} {unit}{}", " ".repeat(padding)),
+                    failed,
+                }
+            })
+            .collect();
+        Self {
+            most: rows.iter().map(|row| row.measure).max().unwrap_or(0),
+            rows,
+        }
+    }
+
+    fn lines(&self, columns: AgentColumns) -> Vec<String> {
+        self.rows
+            .iter()
+            .map(|row| {
+                let share = |width| share_bar(row.measure, self.most, width);
+                let AgentRow {
+                    cost,
+                    time,
+                    sessions,
+                    failed,
+                    ..
+                } = row;
+                let line = match columns {
+                    AgentColumns::ShareAndTimeBars(width) => {
+                        let split = time_bar(&row.split, AGENT_TIME_BAR_WIDTH);
+                        let share = share(width);
+                        format!("{cost} {share} {time} {split}  {sessions}  {failed}")
+                    }
+                    AgentColumns::ShareBar(width) => {
+                        format!("{cost} {} {time}  {sessions}  {failed}", share(width))
+                    }
+                    AgentColumns::WithoutBars => format!("{cost}  {time}  {sessions}  {failed}"),
+                    AgentColumns::CostAndTimeWithBar(width) => {
+                        format!("{cost} {} {time}", share(width))
+                    }
+                    AgentColumns::CostAndTime => format!("{cost}  {time}"),
+                };
                 line.trim_end().to_string()
             })
             .collect()
-    };
-    let Some(width) = width else {
-        return lines(&names, AgentBars::ShareAndTime);
-    };
-    for bars in [AgentBars::ShareAndTime, AgentBars::Share] {
-        let lines = lines(&names, bars);
-        if widest(&lines) <= width {
-            return lines;
-        }
     }
-    let whole = lines(&names, AgentBars::None);
-    let too_wide = widest(&whole).saturating_sub(width);
-    if too_wide == 0 {
-        return whole;
+
+    /// The columns with every figure, and as much of the bars as fits into `room`; `None` when
+    /// the figures alone do not fit. Without a `room`, the bars are whole.
+    fn all_within(&self, room: Option<usize>) -> Option<AgentColumns> {
+        let room = room.unwrap_or(usize::MAX);
+        // The bar of the time only where it leaves the other at least as wide.
+        self.with_share_bar(AgentColumns::ShareAndTimeBars, AGENT_TIME_BAR_WIDTH, room)
+            .or_else(|| self.with_share_bar(AgentColumns::ShareBar, LEAST_SHARE_BAR_WIDTH, room))
+            .or_else(|| {
+                let columns = AgentColumns::WithoutBars;
+                (widest(&self.lines(columns)) <= room).then_some(columns)
+            })
     }
-    let room = widest(&names).saturating_sub(too_wide).max(1);
-    let names: Vec<String> = names.iter().map(|name| cut_start(name, room)).collect();
-    lines(&names, AgentBars::None)
+
+    /// `columns` with the widest bar that fits into `room`, if that is at least `least` wide.
+    fn with_share_bar(
+        &self,
+        columns: fn(usize) -> AgentColumns,
+        least: usize,
+        room: usize,
+    ) -> Option<AgentColumns> {
+        let spare = room.checked_sub(widest(&self.lines(columns(least))))?;
+        // Without anything to compare, the bars would be a gap.
+        (self.most > 0).then(|| columns((least + spare).min(SHARE_BAR_WIDTH)))
+    }
 }
 
-/// `this week: 5 done`, `3h05m start to done`, `$3.10 estimated a done task`, `1 done task of
-/// unknown cost`, `2 of 9 attempts failed` and `1 of 5 done tasks sent back`, leaving out what
-/// there is nothing to say about.
-pub fn this_week(stats: &ProjectStats) -> Vec<String> {
-    let mut parts = vec![format!(
-        "this week: {} done",
-        crate::text::count(stats.done_lately as u64)
-    )];
-    if let Some(lead) = stats.median_lead_ms {
-        parts.push(format!("{} start to done", crate::text::duration(lead)));
+/// `$439.54* ██████████ 1d 18h █████░░░░░░░  251 sessions  6 failed` for each of `agents`, which
+/// all had sessions, in their order: the figures and bars of the agent lines of `wf stats`. Too
+/// narrow a `width` shrinks the bars and leaves them out, then the sessions.
+pub fn agent_figures(workforce: &UsageStats, agents: &[&AgentStats], width: usize) -> Vec<String> {
+    let figures = AgentFigures::new(&AgentOrder::of(workforce), agents);
+    let columns = figures
+        .all_within(Some(width))
+        .or_else(|| {
+            figures.with_share_bar(
+                AgentColumns::CostAndTimeWithBar,
+                LEAST_SHARE_BAR_WIDTH,
+                width,
+            )
+        })
+        .unwrap_or(AgentColumns::CostAndTime);
+    figures.lines(columns)
+}
+
+/// `@ada/betty  $439.54* ██████████ 1d 18h █████░░░░░░░  251 sessions  6 failed` for each agent.
+/// Too narrow a `width` shrinks the bar of the share, takes the bar of the time, then that of the
+/// share, then the start of the names.
+fn agent_lines(view: &StatsView, width: Option<usize>) -> Vec<String> {
+    let order = AgentOrder::of(&view.workforce.usage);
+    let agents = order.sorted(&view.agents);
+    let stats: Vec<&AgentStats> = agents.iter().map(|agent| &agent.stats).collect();
+    let figures = AgentFigures::new(&order, &stats);
+    let mut names: Vec<String> = agents.iter().map(|agent| agent.agent.clone()).collect();
+    // Two columns left of the names and two right of them.
+    let room = |names: &[String]| width.map(|width| width.saturating_sub(widest(names) + 4));
+    let columns = figures
+        .all_within(room(&names))
+        .unwrap_or(AgentColumns::WithoutBars);
+    let lines = figures.lines(columns);
+    let too_wide = room(&names).map_or(0, |room| widest(&lines).saturating_sub(room));
+    if too_wide > 0 {
+        let room = widest(&names).saturating_sub(too_wide).max(1);
+        names = names.iter().map(|name| cut_start(name, room)).collect();
     }
-    for (currency, micros) in &stats.median_done_cost {
-        parts.push(format!("{} estimated a done task", cost(*micros, currency)));
-    }
-    if stats.done_cost_unknown > 0 {
+    let names_width = widest(&names);
+    names
+        .iter()
+        .zip(lines)
+        .map(|(name, figures)| {
+            let padding = names_width - crate::text::display_width(name);
+            let name = paint(theme::agent(), name);
+            format!("  {name}{}  {figures}", " ".repeat(padding))
+        })
+        .collect()
+}
+
+/// `14* · 1 live · 11 finished · 2 failed · median 4m`: the sessions of an agent.
+pub(super) fn sessions_summary(stats: &AgentStats) -> String {
+    let live = match stats.live {
+        0 => dimmed("0"),
+        live => paint(theme::live(), crate::text::count(live as u64)),
+    };
+    let sessions = sessions_figure(stats.sessions, &stats.usage).styled(theme::text_bold());
+    let mut parts = vec![
+        sessions.to_string(),
+        format!("{live} {}", dimmed("live")),
+        format!(
+            "{} {}",
+            bold(crate::text::count(stats.finished as u64)),
+            dimmed("finished")
+        ),
+        format!(
+            "{} {}",
+            failed_figure(stats.failed as u64),
+            dimmed("failed")
+        ),
+    ];
+    if let Some(median) = stats.median_duration_ms {
         parts.push(format!(
-            "{} of unknown cost",
-            count(stats.done_cost_unknown, "done task", "done tasks")
+            "{} {}",
+            dimmed("median"),
+            bold(crate::text::duration(median))
         ));
     }
-    if stats.attempts_lately > 0 {
-        parts.push(format!(
-            "{} of {} attempts failed",
-            crate::text::count(stats.failed_attempts_lately as u64),
-            crate::text::count(stats.attempts_lately as u64)
-        ));
-    }
-    if stats.done_lately > 0 {
-        parts.push(format!(
-            "{} of {} sent back",
-            crate::text::count(stats.sent_back_lately as u64),
-            count(stats.done_lately, "done task", "done tasks")
-        ));
-    }
-    parts
+    joined(&parts, None)
 }
 
 /// The lines of [`task_stats`], [`turn_time`], [`check_runs`] and [`task_time`], those with
@@ -892,7 +1081,7 @@ fn count(count: usize, one: &str, many: &str) -> String {
 /// `1.2M tokens`, `$4.12 estimated, 2 turns unreported`, `1h02m in turns`, `120 tool calls, 7
 /// failed` and `1 session not counted yet`: what is known of what sessions used, and what is not.
 /// Nothing for sessions that were neither counted nor started.
-pub fn usage_stats(usage: &UsageStats) -> Vec<String> {
+fn usage_stats(usage: &UsageStats) -> Vec<String> {
     let mut parts = Vec::new();
     if usage.counted > 0 {
         parts.push(match usage.tokens.sum() {
@@ -1420,7 +1609,7 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_terminal_takes_the_time_bar_then_the_cost_bar_then_the_names() {
+    fn a_narrow_terminal_shrinks_the_cost_bar_then_takes_the_bars_then_the_names() {
         let view = whole_view();
         let irene = |width: usize| {
             let summary = plain(stats_for(&view, Some(width)));
@@ -1437,17 +1626,85 @@ mod tests {
         assert!(whole.contains('░') && whole.contains("██"), "{whole}");
         let exactly = crate::text::display_width(&whole);
         assert_eq!(irene(exactly), whole);
-        let without_time_bar = irene(exactly - 1);
+        let shorter = irene(exactly - 1);
+        assert_eq!(shorter, whole.replacen('█', "", 1));
+        let least = exactly - SHARE_BAR_WIDTH + AGENT_TIME_BAR_WIDTH;
+        assert!(irene(least).contains('░'), "{}", irene(least));
+        let without_time_bar = irene(least - 1);
         assert!(!without_time_bar.contains('░'), "{without_time_bar}");
         assert!(without_time_bar.contains("██"), "{without_time_bar}");
         assert_eq!(
-            irene(60),
+            irene(56),
+            "  @ada/irene  $801.21 ████ 4d 4h  299 sessions  6 failed"
+        );
+        assert_eq!(
+            irene(55),
             "  @ada/irene  $801.21  4d 4h  299 sessions  6 failed"
         );
         assert_eq!(
             irene(48),
             "  …irene  $801.21  4d 4h  299 sessions  6 failed"
         );
+    }
+
+    #[test]
+    fn a_narrow_summary_breaks_between_its_figures_and_shrinks_the_time_bar() {
+        let summary = |width| {
+            let lines = stats_summary(&whole_view().workforce, Some(width));
+            plain(lines.join("\n"))
+        };
+        for width in 34..=100 {
+            for row in summary(width).lines() {
+                assert!(crate::text::display_width(row) <= width, "{width}: {row}");
+            }
+        }
+        assert_eq!(
+            summary(64),
+            "this week   43 done · 33m start to done · $3.39 a task
+            1 done task of unknown cost
+quality     2 of 60 attempts failed
+            9 of 43 done tasks sent back this week
+used        $1,068.28 · 1.1B tokens · 1,200 tool calls, 4 failed
+time        4d 13h  ████░░░░░░░  █ model 1d 20h · ░ tools 2d 17h
+commands    cargo test 2d 17h"
+        );
+        assert_eq!(
+            summary(34),
+            "this week   43 done
+            33m start to done
+            $3.39 a task
+            1 done task of unknown
+            cost
+quality     2 of 60 attempts
+            failed
+            9 of 43 done tasks
+            sent back this week
+used        $1,068.28
+            1.1B tokens
+            1,200 tool calls, 4
+            failed
+time        4d 13h  ██████░░░░░░░░
+            █ model 1d 20h
+            ░ tools 2d 17h
+commands    cargo test 2d 17h"
+        );
+    }
+
+    #[test]
+    fn the_figures_of_an_agent_without_its_name_leave_out_the_sessions_last() {
+        let view = whole_view();
+        let agents: Vec<&AgentStats> = view.agents.iter().map(|agent| &agent.stats).collect();
+        let irene = |width| {
+            let lines = agent_figures(&view.workforce.usage, &agents, width);
+            for line in &lines {
+                assert!(crate::text::display_width(line) <= width, "{line}");
+            }
+            plain(lines[1].clone())
+        };
+        assert_eq!(irene(46), "$801.21 ████████ 4d 4h  299 sessions  6 failed");
+        assert_eq!(irene(39), "$801.21  4d 4h  299 sessions  6 failed");
+        assert_eq!(irene(30), "$801.21 ████████████████ 4d 4h");
+        assert_eq!(irene(16), "$801.21  4d 4h");
     }
 
     #[test]

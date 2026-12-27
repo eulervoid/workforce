@@ -53,8 +53,16 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 |---|---|
 | `1 Now` | what waits on you and who works on what; the line under the tabs counts what waits (`3 waiting`) |
 | `2 Tasks` | the live tasks and bundles |
-| `3 Agents` | this week's numbers, and each agent with its load and its live and latest sessions |
+| `3 Agents` | the summary of [`wf stats`](#wf-stats), and each agent with its load, its figures and its live and latest sessions |
 | `4 Log` | the whole event stream, as `wf log --follow` prints it, under the date of each day |
+
+**The Agents tab** opens with the summary of [`wf stats`](#wf-stats): the same figures, bars and `*` with
+its footnote. Under the name of each agent that had sessions are the figures and bars that compare it
+with the others: its cost, its time in turns, its sessions and those that failed. The summary takes at
+most half of the height, so that the agents stay on screen: in a low window it leaves out its last
+lines, and the footnote goes below the agents. In a narrow one the bars shrink, and the figures of the
+agents leave out the bars, then the sessions. The detail of an agent shows what its sessions used in the
+same way.
 
 **The Now tab** has these sections, each only while there is something in it:
 
@@ -494,7 +502,8 @@ agents:
   its sessions. Costs in different currencies do not compare: with more than one, or without any
   cost, the time in turns orders the agents and draws their first bar.
 
-A narrow terminal leaves out the second bar, then the first, then the start of the names.
+A narrow terminal shrinks the first bar, leaves out the second, then the first, then the start of the
+names. The dashboard shows the same summary and figures on its [Agents tab](#tabs).
 
 `wf stats agents` prints every figure of each agent in the same order: its sessions and those that
 failed, tokens, cost, time in turns, model, tools, tool calls and failed calls. `wf stats tasks`
@@ -539,7 +548,7 @@ merge`. Waiting on a principal is the time a blocker waited on one, until it was
 time a principal's review step waited, from the submission or the agent review before it to the
 verdict; each counts time that overlaps once, and all end when the task is done or cancelled.
 
-What is not known is said. In `wf stats` and its tables, a `*` marks a figure that leaves turns
+What is not known is said. In `wf stats`, its tables and the dashboard, a `*` marks a figure that leaves turns
 out, model and tools time that leaves sessions out, and a number of sessions of which some are not
 counted yet, so that the other figures of the line leave them out. One footnote names all that is
 left out; without one, nothing is. A `-` is a figure that is not known, or that there is nothing to
