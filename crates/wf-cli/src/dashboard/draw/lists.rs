@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Rect, Size};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -12,7 +12,7 @@ use wf_core::id::HashId;
 use wf_core::policy::BranchName;
 
 use super::chrome::button;
-use super::{KeysAt, SPINNER, Themed, accent, list_top, selection_bar, themed};
+use super::{KeysAt, SPINNER, Themed, accent, ansi_text, list_top, selection_bar, themed};
 use crate::cli::{TaskGrouping, TaskOrder};
 use crate::dashboard::app::{
     AgentRow, App, ClickableList, FinishedTasks, FirstRow, Heading, ItemRow, ListedGroup, NowRow,
@@ -32,11 +32,11 @@ use crate::view::{
 use wf_core::id::TaskId;
 use wf_core::inbox::PrincipalReviewReason;
 use wf_core::shown::ShownState;
-use wf_core::stats::ProjectStats;
+use wf_core::stats::{AgentStats, ProjectStats};
 use wf_harness::UsageUpdate;
 
-/// The lines of a list `width` wide.
-pub(super) type ListLines = fn(&App, u16) -> ListText;
+/// The lines of a list in an area of a size.
+pub(super) type ListLines = fn(&App, Size) -> ListText;
 
 /// The lines of a list, with the entry each shows.
 #[derive(Default)]
@@ -96,7 +96,7 @@ pub(super) fn draw_list(
         let entries = Vec::new();
         return (previous.line(), ClickableList { area, entries });
     }
-    let list = list_lines(app, area.width);
+    let list = list_lines(app, area.as_size());
     let top = match previous {
         FirstRow::Follows(previous) => list_top(
             previous,
@@ -696,7 +696,7 @@ pub(super) fn context_percent(usage: &UsageUpdate) -> u64 {
 }
 
 /// The rows of the Now tab under their sections.
-pub(super) fn now_lines(app: &App, width: u16) -> ListText {
+pub(super) fn now_lines(app: &App, Size { width, .. }: Size) -> ListText {
     let snapshot = &app.snapshot;
     let selected = app.now.selection.get();
     let mut list = ListText::default();
@@ -1120,13 +1120,33 @@ pub(super) fn bundle_row_lines(bundle: &BundleSummary, row: RowLines) -> Vec<Lin
     row.lines(first, Some(Line::from(right)), Vec::new())
 }
 
-/// `this week: 5 done · 3h05m start to done · 2 of 9 attempts failed · 1 of 5 done items
-/// sent back`, leaving out what there is nothing to say about, wrapped between its parts to `width`.
-pub(super) fn stats_lines(stats: &ProjectStats, width: u16) -> Vec<Line<'static>> {
-    wrapped_parts(
-        render::this_week(stats),
-        usize::from(width).saturating_sub(2),
-    )
+/// As many lines of the summary of `wf stats` as fit into half of `size`, so that the agents under
+/// it stay on screen, and its footnote if it does not fit there too: it goes below the agents.
+fn stats_lines(stats: &ProjectStats, size: Size) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
+    let width = Some(usize::from(size.width).saturating_sub(2));
+    let room = usize::from(size.height / 2);
+    let lines = |text: String| -> Vec<Line<'static>> {
+        let mut lines = ansi_text(&text).lines;
+        for line in &mut lines {
+            line.spans.insert(0, Span::raw(" "));
+        }
+        lines
+    };
+    let mut summary = Vec::new();
+    for text in render::stats_summary(stats, width) {
+        let more = lines(text);
+        if summary.len() + more.len() > room {
+            break;
+        }
+        summary.extend(more);
+    }
+    let footnote = render::stats_footnote(&stats.usage, width).map_or(Vec::new(), lines);
+    if summary.len() + footnote.len() <= room {
+        summary.extend(footnote);
+        (summary, Vec::new())
+    } else {
+        (summary, footnote)
+    }
 }
 
 /// `claude-code · opus`
@@ -1138,8 +1158,15 @@ pub(super) fn runs_on(agent: &AgentView) -> String {
 }
 
 /// `coder  claude-code · opus  2/2 busy`, `1/2 live` while there is room, `0/2 idle`; another
-/// member's is `@bob/coder  claude-code · opus  1 live · not here`
-pub(super) fn agent_lines(app: &App, agent: &AgentInfo, row: RowLines) -> Vec<Line<'static>> {
+/// member's is `@bob/coder  claude-code · opus  1 live · not here`. Below it, its `figures`, if it
+/// had sessions.
+fn agent_lines(
+    app: &App,
+    agent: &AgentInfo,
+    figures: Option<String>,
+    selected: bool,
+    width: u16,
+) -> Vec<Line<'static>> {
     let first = vec![
         Span::raw(app.agent_name(&agent.id).to_owned()).themed(theme::text_bold()),
         Span::raw(format!("  {}", runs_on(&agent.view))).themed(theme::text_dimmed()),
@@ -1153,7 +1180,14 @@ pub(super) fn agent_lines(app: &App, agent: &AgentInfo, row: RowLines) -> Vec<Li
         Some(capacity) => Span::raw(format!("{live}/{capacity} idle")).themed(theme::text_dimmed()),
         None => Span::raw(format!("{live} live · not here")).themed(theme::text_dimmed()),
     };
-    row.lines(first, Some(Line::from(load)), Vec::new())
+    let row = RowLines::new(app, selected, width);
+    let mut lines = row.lines(first, Some(Line::from(load)), Vec::new());
+    // Never on the accent of the selection, which would hide the colors of the bars.
+    let plain = RowLines::with_look(app, Look::Plain, width);
+    for figures in figures.iter().flat_map(|text| ansi_text(text).lines) {
+        lines.extend(plain.lines(figures.spans, None, Vec::new()));
+    }
+    lines
 }
 
 /// A session under its agent: `◆ #k3j1 Parse config lazily  work 12m`.
@@ -1184,18 +1218,42 @@ pub(super) fn agent_session_lines(
     row.lines(first, Some(with_context(app, session, right)), Vec::new())
 }
 
-/// The agents with their sessions under the stats of the project.
-pub(super) fn agents_lines(app: &App, width: u16) -> ListText {
+/// The agents with their figures and their sessions, under the summary of `wf stats`.
+pub(super) fn agents_lines(app: &App, size: Size) -> ListText {
+    let width = size.width;
     let selected = app.agents.selection.get();
     let mut list = ListText::default();
-    for line in stats_lines(&app.snapshot.stats, width) {
+    let (summary, footnote) = stats_lines(&app.snapshot.stats, size);
+    for line in summary {
         list.push(line);
     }
+    let had_sessions = |agent: &&AgentInfo| agent.stats.sessions > 0;
+    let worked: Vec<&AgentStats> = app
+        .snapshot
+        .agents
+        .iter()
+        .filter(had_sessions)
+        .map(|agent| &agent.stats)
+        .collect();
+    let mut figures = render::agent_figures(
+        &app.snapshot.stats.usage,
+        &worked,
+        usize::from(width).saturating_sub(2),
+    )
+    .into_iter();
     for agent in &app.snapshot.agents {
         list.push(Line::default());
         let is_selected = selected == Some(&AgentRow::Agent(agent.id.clone()));
         list.entry(
-            agent_lines(app, agent, RowLines::new(app, is_selected, width)),
+            agent_lines(
+                app,
+                agent,
+                Some(agent)
+                    .filter(had_sessions)
+                    .and_then(|_| figures.next()),
+                is_selected,
+                width,
+            ),
             is_selected,
         );
         for session in &agent.sessions {
@@ -1211,12 +1269,18 @@ pub(super) fn agents_lines(app: &App, width: u16) -> ListText {
             Line::from(" no agents yet; `wf agent add` defines one").themed(theme::text_dimmed()),
         );
     }
+    if !footnote.is_empty() {
+        list.push(Line::default());
+        for line in footnote {
+            list.push(line);
+        }
+    }
     list
 }
 
 /// The tasks in their groups under how they are grouped; by bundle, under the row of their
 /// bundle.
-pub(super) fn tasks_lines(app: &App, width: u16) -> ListText {
+pub(super) fn tasks_lines(app: &App, Size { width, .. }: Size) -> ListText {
     let selected = app.items.list.selection.get();
     let mut list = ListText::default();
     for line in tasks_heading(app, width) {

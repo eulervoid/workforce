@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
 use super::activity::activity;
+use super::stats::{sessions_summary, stats_footnote, usage_lines};
 use super::text::*;
 use crate::rendered::RenderedText;
 use crate::theme;
@@ -90,26 +91,25 @@ pub fn agent_detail_for(
     }
 
     if !detail.sessions.is_empty() {
-        let stats = &detail.stats;
-        let mut counts = vec![
-            stats.sessions.to_string(),
-            format!("{} live", stats.live),
-            format!("{} finished", stats.finished),
-            format!("{} failed", stats.failed),
-        ];
-        if let Some(median) = stats.median_duration_ms {
-            counts.push(format!("median {}", crate::text::duration(median)));
-        }
-        counts.extend(super::usage_stats(&stats.usage));
+        let usage = &detail.stats.usage;
         line(String::new(), "");
         line(
             format!(
-                "{} {}",
+                "{}{separator}{}",
                 paint(theme::text_bold(), "sessions"),
-                paint(theme::text_dimmed(), format!("· {}", counts.join(" · ")))
+                sessions_summary(&detail.stats)
             ),
             "  ",
         );
+        let room = width.map(|width| width.saturating_sub(2));
+        let mut figures = usage_lines(usage, room);
+        figures.extend(stats_footnote(usage, room));
+        for row in figures.iter().flat_map(|figure| figure.lines()) {
+            line(format!("  {row}"), LINK_INDENT);
+        }
+        if !figures.is_empty() {
+            line(String::new(), "");
+        }
         for session in &detail.sessions {
             line(agent_session(session, now, &separator), LINK_INDENT);
         }

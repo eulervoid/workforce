@@ -25,7 +25,7 @@ use wf_core::name::AgentName;
 use wf_core::session::EndReason;
 use wf_core::session::SessionRole;
 use wf_core::shown::ShownState;
-use wf_core::stats::{AgentStats, ProjectStats};
+use wf_core::stats::{AgentStats, ProjectStats, TimeStats, UsageStats};
 use wf_harness::{Direction, Permission, TranscriptEntry};
 
 /// 2026-10-14 07:00 UTC.
@@ -394,7 +394,36 @@ pub(super) fn agent_view(name: &str, harness: &str, model: Option<&str>) -> crat
     }
 }
 
-/// The snapshot while the Agents tab is on screen.
+/// What sessions used: `cents` of a dollar, and the time of the model and of the tools in minutes.
+fn used(counted: usize, uncounted: usize, cents: u64, model: u64, tools: u64) -> UsageStats {
+    let mut usage = UsageStats {
+        counted,
+        uncounted,
+        turns: 40,
+        turn_time_ms: (model + tools) * 60_000,
+        tool_calls: 1_310,
+        failed_tool_calls: 12,
+        time: TimeStats {
+            counted,
+            uncounted,
+            turn_time_ms: (model + tools) * 60_000,
+            tool_time_ms: tools * 60_000,
+            by_command: [
+                ("cargo test".to_owned(), tools * 40_000),
+                ("git".to_owned(), 60_000),
+            ]
+            .into(),
+            ..TimeStats::default()
+        },
+        ..UsageStats::default()
+    };
+    usage.tokens.output = 84_000_000;
+    usage.cost.insert("USD".to_owned(), cents * 10_000);
+    usage
+}
+
+/// The snapshot while the Agents tab is on screen. The live sessions are not counted yet, and a
+/// turn of the coder has no cost.
 pub(super) fn with_agents() -> Snapshot {
     let mut snapshot = snapshot();
     let principal = wf_core::testing::Fixture::new(1).founder.key();
@@ -414,12 +443,15 @@ pub(super) fn with_agents() -> Snapshot {
             view: agent_view("coder", "claude-code", Some("opus")),
             capacity: Some(2),
             stats: AgentStats {
-                sessions: 3,
+                sessions: 14,
                 live: 2,
-                finished: 1,
-                failed: 0,
+                finished: 10,
+                failed: 2,
                 median_duration_ms: Some(5 * 60 * 60_000),
-                ..AgentStats::default()
+                usage: UsageStats {
+                    turns_without_cost: 1,
+                    ..used(12, 2, 32_418, 700, 1_120)
+                },
             },
             sessions: vec![
                 snapshot.working[0].clone(),
@@ -436,7 +468,9 @@ pub(super) fn with_agents() -> Snapshot {
             capacity: None,
             stats: AgentStats {
                 live: 1,
-                sessions: 1,
+                sessions: 9,
+                finished: 8,
+                usage: used(8, 1, 2_698, 60, 47),
                 ..AgentStats::default()
             },
             sessions: vec![snapshot.working[2].clone()],
@@ -448,6 +482,11 @@ pub(super) fn with_agents() -> Snapshot {
         sent_back_lately: 1,
         attempts_lately: 9,
         failed_attempts_lately: 2,
+        median_done_cost: [("USD".to_owned(), 3_390_000)].into(),
+        usage: UsageStats {
+            turns_without_cost: 1,
+            ..used(20, 3, 35_116, 760, 1_167)
+        },
         ..ProjectStats::default()
     };
     snapshot
@@ -603,7 +642,7 @@ pub(super) fn coder_detail(hosted_here: bool) -> crate::view::AgentDetail {
             finished: 11,
             failed: 2,
             median_duration_ms: Some(4 * 60_000),
-            ..AgentStats::default()
+            usage: used(13, 1, 32_418, 700, 1_120),
         },
         sessions: vec![
             session_view(

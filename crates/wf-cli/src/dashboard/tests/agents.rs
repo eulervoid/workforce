@@ -4,9 +4,12 @@ use super::support::*;
 use crate::dashboard::act;
 use crate::dashboard::app::{AgentRow, App, Effect, Kept, NowRow, Unsent, Wheel};
 use crate::dashboard::snapshot::{Detail, Listing, Snapshot};
+use crate::theme;
 use ratatui::crossterm::event::KeyCode;
+use ratatui::style::Color;
 use wf_core::id::{SessionId, TaskId};
 use wf_core::identity::PrincipalSigner;
+use wf_core::stats::{AgentStats, ProjectStats};
 use wf_core::testing::{Fixture, define_agent};
 use wf_harness::Permission;
 
@@ -39,6 +42,88 @@ fn the_agents_tab_lists_each_agent_with_its_sessions() {
     // A session that ended cannot be stopped.
     assert_eq!(press(&mut app, KeyCode::Char('x')), None);
     assert!(app.prompt.is_none());
+}
+
+/// The app on the Agents tab, showing `snapshot`.
+fn agents_tab(snapshot: Snapshot) -> App {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('3'));
+    app.refresh(snapshot);
+    app
+}
+
+#[test]
+fn the_agents_tab_opens_with_the_summary_of_wf_stats_and_compares_the_agents() {
+    let mut app = agents_tab(with_agents());
+    insta::assert_snapshot!("agents_wide", screen(&mut app, 100, 30));
+    // Beside the detail, where the list is narrower.
+    insta::assert_snapshot!("agents_beside_detail", screen(&mut app, 120, 40));
+    insta::assert_snapshot!("agents_narrow", screen(&mut app, 40, 40));
+
+    // The bars keep their colors, also on the agent selected.
+    let drawn = Drawn::of(&mut app, 100, 30);
+    let (column, row) = drawn.find("$324.18* █");
+    let color = |style: anstyle::Style| ratatui::style::Style::from(style).fg;
+    let bar = drawn.style_at(column + 9, row);
+    assert_eq!(bar.fg, color(theme::share()));
+    assert_eq!(bar.bg, Some(Color::Reset));
+    let (column, row) = drawn.find("█ model");
+    assert_eq!(drawn.style_at(column, row).fg, color(theme::model_time()));
+}
+
+#[test]
+fn in_a_low_window_the_summary_leaves_the_agents_on_screen() {
+    let mut app = agents_tab(with_agents());
+    for height in [10, 12, 14, 18, 24] {
+        for width in [40, 60, 120] {
+            let screen = screen(&mut app, width, height);
+            assert!(screen.contains("coder"), "{width}x{height}\n{screen}");
+            assert!(screen.contains("$324.18*"), "{width}x{height}\n{screen}");
+        }
+    }
+}
+
+#[test]
+fn a_footnote_without_room_under_the_summary_is_below_the_agents() {
+    let mut app = agents_tab(with_agents());
+    assert!(!screen(&mut app, 60, 20).contains("* leaves out"));
+    app.wheel(10, Wheel::Down);
+    app.wheel(10, Wheel::Down);
+    app.wheel(10, Wheel::Down);
+    let screen = screen(&mut app, 60, 20);
+    let footnote = screen.find("* leaves out").expect(&screen);
+    assert!(
+        screen.find("Archive by category").unwrap() < footnote,
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_click_on_the_figures_of_an_agent_selects_it() {
+    let mut app = agents_tab(with_agents());
+    let (column, row) = find(&mut app, 60, 24, "$26.98");
+    app.click(column, row);
+    assert!(
+        matches!(app.agents.selection.get(), Some(AgentRow::Agent(id)) if id.name.as_str() == "reviewer")
+    );
+    let (column, row) = find(&mut app, 60, 24, "Fix error spans");
+    app.click(column, row);
+    assert_eq!(
+        app.agents.selection.get(),
+        Some(&AgentRow::Session(SessionId::from_bytes([12; 32])))
+    );
+}
+
+#[test]
+fn without_sessions_the_agents_tab_has_no_figures() {
+    let mut snapshot = with_agents();
+    snapshot.stats = ProjectStats::default();
+    for agent in &mut snapshot.agents {
+        agent.stats = AgentStats::default();
+        agent.sessions.clear();
+    }
+    let mut app = agents_tab(snapshot);
+    insta::assert_snapshot!("agents_without_sessions", screen(&mut app, 60, 16));
 }
 
 #[test]

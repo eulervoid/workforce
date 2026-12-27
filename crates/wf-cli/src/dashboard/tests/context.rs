@@ -42,7 +42,7 @@ fn session_rows_show_how_full_their_context_is() {
     assert_eq!(drawn.style_at(x, y).fg, Style::from(theme::attention()).fg);
     press(&mut app, KeyCode::Char('3'));
     app.refresh(with_agents());
-    let drawn = Drawn::of(&mut app, 60, 16);
+    let drawn = Drawn::of(&mut app, 60, 30);
     assert!(line_with(&drawn, "◆ #aeaqca").ends_with(" work 12m · 69k/1M"));
     assert!(line_with(&drawn, "◇ #aibaea").ends_with(" work parked 40m · 170k/200k"));
     assert!(line_with(&drawn, "◆ #ambqga").ends_with(" work 2m"));
