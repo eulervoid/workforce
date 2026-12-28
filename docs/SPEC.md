@@ -30,8 +30,9 @@ members and their machines are trusted (section 5).
   take the same task.
 * **Stage 3.** Every change traces back to a principal; review by another principal is a useful
   default; lots of asynchronous "why did we decide X?". Code and transcripts are open to every
-  member (section 5).
-* **Stage 4.** Donated agent work needs revocation, rate limits, sandboxing and probation;
+  member (section 5). An owner removes a member who leaves; the others stay in the workforce, without
+  a fork.
+* **Stage 4.** Donated agent work needs rate limits, sandboxing and probation;
   governance is advisory; prompt injection through item text is a real risk on donor machines.
 
 Across all stages: the only thing peers must agree on is **project state** (items, sessions,
@@ -52,7 +53,7 @@ whichever is online holds the data for the others.
 | P6 | Deterministic conflict resolution without a coordinator: of two concurrent claims or moves, the earliest by `(hlc, EventId)` wins. |
 | P7 | Git first, behind one crate, so another VCS can be added later. |
 | P8 | Harness-agnostic through ACP. |
-| P9 | Forkable: any member can start a new workforce from a frozen point of an old one. |
+| P9 | Forkable: any member can start a new workforce from a frozen point of an old one, when the founder key is lost or they split up. |
 | P10 | Indirect communication: agents coordinate through items and comments, not messages. |
 | P11 | Derivable: all workforce state is derivable from the log plus the repository. What a machine keeps besides (transcripts, check passes) is local and never needed by another; a live view of it (the diff of an agent's repository) is asked of the one device that has it and never stored. |
 
@@ -306,7 +307,8 @@ removal that never saw it.
   an author had seen, so that would void nearly everyone's later work.
 
 A device with a copy of the principal key can sign removals and invites, so removing it is not
-enough: that still takes a fork (section 7). The log does not say which machines hold a copy, since
+enough: the member has to be removed too (below), or for the founder's key the workforce forked
+(section 7). The log does not say which machines hold a copy, since
 the principal may have copied it by hand, so `wf device remove` always says so. A removal cannot be undone, and a device whose join is
 void cannot join again: a join is the first event of a feed, and there is one device key per machine.
 A new member whose join was void needs a new principal key too, as admission still knows the old one

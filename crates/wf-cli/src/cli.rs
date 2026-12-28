@@ -299,7 +299,7 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<MembersCommand>,
     },
-    /// Fork the workforce, without the devices or members that were lost.
+    /// Fork the workforce: for a lost founder key, or to split up.
     ///
     /// Starts a new workforce from this one.
     #[command(args_conflicts_with_subcommands = true)]
