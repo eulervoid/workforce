@@ -51,10 +51,13 @@ pub(crate) struct OwnerIndex {
 impl EventIndex {
     /// Takes in what a recorded event says about owners, or does as one.
     pub(crate) fn take_in_owners(&mut self, event: &Event, id: EventId) {
-        let (principal, change) = match &event.content.body {
-            EventBody::OwnerAdded(signed) => (signed.statement.principal, RoleChange::Added),
-            EventBody::OwnerRemoved(signed) => (signed.statement.principal, RoleChange::Removed),
-            body => return self.take_in_owner_act(body, id),
+        let body = &event.content.body;
+        let (principal, change) = if let EventBody::OwnerAdded(signed) = body {
+            (signed.statement.principal, RoleChange::Added)
+        } else if let EventBody::OwnerRemoved(signed) = body {
+            (signed.statement.principal, RoleChange::Removed)
+        } else {
+            return self.take_in_owner_act(body, id);
         };
         let past = self.causal_past(id);
         let (changes, acts) = (self.owners.changes.keys(), self.owners.acts.keys());

@@ -856,9 +856,11 @@ proptest! {
         });
         for event in of_removed {
             let joined_void = reference.principal_of(&event.content.author).is_none();
-            let as_member_or_owner = match &event.content.body {
-                EventBody::DeviceRemoved(signed) => Some(signed.signer),
-                body => body.signed_as_owner().map(|statement| statement.signer),
+            let body = &event.content.body;
+            let as_member_or_owner = if let EventBody::DeviceRemoved(signed) = body {
+                Some(signed.signer)
+            } else {
+                body.signed_as_owner().map(|statement| statement.signer)
             };
             let may_be_out_of_role = as_member_or_owner.is_some_and(|signer| signer != founder);
             prop_assert!(joined_void || may_be_out_of_role || unseen.contains(&event.id()));
