@@ -8703,6 +8703,11 @@ wf work submit
     start_session(&world, &item);
     world
         .wait("the failed check", |world| {
+            !comments_with(world, &item, "change_request", "").is_empty()
+        })
+        .await;
+    world
+        .wait("the session to give up", |world| {
             world.item(&item)["state"] == "open"
         })
         .await;
