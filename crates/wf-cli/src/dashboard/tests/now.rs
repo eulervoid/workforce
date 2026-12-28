@@ -957,7 +957,7 @@ fn the_now_tab_lists_the_other_devices_with_when_each_was_seen_and_which_are_gon
 
 #[test]
 fn the_now_tab_lists_the_members_with_their_roles_once_there_are_several() {
-    use wf_core::testing::{Fixture, owner_added};
+    use wf_core::testing::{Fixture, member_removal, owner_added};
 
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
@@ -984,6 +984,21 @@ fn the_now_tab_lists_the_members_with_their_roles_once_there_are_several() {
     let mut app = App::new(taken, TimeZone::UTC);
     app.resize(60, 20);
     insta::assert_snapshot!(screen(&mut app, 60, 20));
+
+    let workforce = fixture.workforce();
+    let removed = member_removal(&fixture.founder, workforce, founders, member);
+    let mut state = state.clone();
+    fixture.apply(&mut state, 0, 2_500, removed);
+    let graph = state.dependency_graph();
+    let sources = Sources {
+        state: &state,
+        graph: &graph,
+        ..sources
+    };
+    let taken = Snapshot::take(&sources, &[], &[], None, Vec::new(), Wanted::default());
+    let mut app = App::new(taken, TimeZone::UTC);
+    app.resize(60, 20);
+    find(&mut app, 60, 20, "@grace  removed by @ada 0.5s ago");
 }
 
 #[test]

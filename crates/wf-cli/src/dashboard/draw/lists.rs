@@ -19,7 +19,7 @@ use crate::dashboard::app::{
     ShownBundles, Spot, Target, bundle_titles_fit, drafts_label,
 };
 use crate::dashboard::snapshot::{
-    AgentInfo, InboxEntry, MentionEntry, MergingEntry, Place, RowItem, SessionInfo,
+    AgentInfo, InboxEntry, MemberStanding, MentionEntry, MergingEntry, Place, RowItem, SessionInfo,
 };
 use crate::render;
 use crate::text::{self, duration, prefix_within};
@@ -815,9 +815,17 @@ pub(super) fn now_lines(app: &App, Size { width, .. }: Size) -> ListText {
             .unwrap_or(0);
         for member in &snapshot.members {
             let padding = labels.saturating_sub(textwrap::core::display_width(&member.label));
+            let standing = match &member.standing {
+                MemberStanding::Member(role) => role.name().to_string(),
+                MemberStanding::Removed(removal) => format!(
+                    "removed by {} {} ago",
+                    removal.by,
+                    age(removal.at, snapshot.now_ms)
+                ),
+            };
             list.push(Line::from(vec![
                 Span::raw(format!(" {}{}  ", member.label, " ".repeat(padding))),
-                Span::raw(member.role.name()).themed(theme::text_dimmed()),
+                Span::raw(standing).themed(theme::text_dimmed()),
             ]));
         }
     }
