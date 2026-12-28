@@ -13,8 +13,8 @@ use serde::Serialize;
 use crate::body::{Body, BodyError, StepId};
 use crate::event::{
     AgentDefined, BundleChange, Change, CheckStage, CommentKind, DeviceRemoved, EVENT_VERSION,
-    Event, EventBody, Genesis, InviteKind, MAX_EVENT_LEN, MemberAccepted, OwnerAdded, OwnerRemoved,
-    TaskCreated, TaskEdited, TaskLinked, TaskMoved,
+    Event, EventBody, Genesis, InviteKind, MAX_EVENT_LEN, MemberAccepted, MemberRemoved,
+    OwnerAdded, OwnerRemoved, TaskCreated, TaskEdited, TaskLinked, TaskMoved,
 };
 use crate::hlc::HLC_TOLERANCE_MS;
 use crate::hold::HoldScope;
@@ -111,6 +111,10 @@ pub enum Invalid {
     AlreadyAMember(PrincipalKey),
     #[error("{0} is not an owner")]
     NotOwner(PrincipalKey),
+    #[error("the founder cannot be removed")]
+    RemovesFounder,
+    #[error("members cannot remove themselves")]
+    RemovesThemselves,
     #[error("{0} is not the founder, who alone adds and removes owners")]
     NotFounder(PrincipalKey),
     #[error("the role of the founder does not change")]
@@ -361,6 +365,11 @@ pub enum PolicyViolation {
     AlreadyResolved(CommentId),
     #[error("@{0} is taken: a member or an open member invite has it")]
     HandleTaken(Handle),
+    #[error(
+        "@{0} was a member who was removed, and what they wrote is still under that handle; \
+         invite the new member with another one"
+    )]
+    HandleOfFormerMember(Handle),
     #[error("a device cannot remove itself; remove it from another one")]
     RemovesItself,
     #[error("there is no device {}", .0.fmt_short())]
@@ -371,6 +380,14 @@ pub enum PolicyViolation {
     RemovesDeviceOfOwner(DeviceKey),
     #[error("device {} is removed already", .0.fmt_short())]
     AlreadyRemoved(DeviceKey),
+    #[error("{0} is removed already")]
+    MemberAlreadyRemoved(String),
+    #[error("the founder cannot be removed")]
+    RemovesFounder,
+    #[error("you cannot remove yourself; another owner can")]
+    RemovesThemselves,
+    #[error("{0} is an owner, whom only the founder removes")]
+    RemovesOwner(String),
     #[error("only an owner {0}")]
     OwnersOnly(&'static str),
     #[error("only the founder adds and removes owners")]
@@ -469,6 +486,11 @@ impl PolicyViolation {
             | Self::RemovesDeviceOfAnotherMember(_)
             | Self::RemovesDeviceOfOwner(_)
             | Self::AlreadyRemoved(_)
+            | Self::MemberAlreadyRemoved(_)
+            | Self::RemovesFounder
+            | Self::RemovesThemselves
+            | Self::RemovesOwner(_)
+            | Self::HandleOfFormerMember(_)
             | Self::OwnersOnly(_)
             | Self::FounderOnly
             | Self::ChangesRoleOfFounder
@@ -775,6 +797,7 @@ impl State {
             | EventBody::DeviceRemoved(_)
             | EventBody::OwnerAdded(_)
             | EventBody::OwnerRemoved(_)
+            | EventBody::MemberRemoved(_)
             | EventBody::Unknown { .. } => self.check_author(event)?,
         }
         self.check_body(event, trust)?;
@@ -1076,6 +1099,30 @@ impl State {
                 }
                 if !self.was_owner_before(event, principal) {
                     return Err(Invalid::NotOwner(principal));
+                }
+                Ok(())
+            }
+            EventBody::MemberRemoved(signed) => {
+                self.check_signed_by_actor(signed, event, trust, Role::Owner)?;
+                let MemberRemoved {
+                    principal,
+                    written_by,
+                } = signed.statement;
+                if written_by != event.content.author {
+                    return Err(Invalid::SignedForAnotherDevice);
+                }
+                if principal == workforce.founder {
+                    return Err(Invalid::RemovesFounder);
+                }
+                if principal == signed.signer {
+                    return Err(Invalid::RemovesThemselves);
+                }
+                // By their own key here. The removal of an owner by another is admitted and void,
+                // as that of a device of theirs.
+                if workforce.canonical(&principal) != principal
+                    || !self.is_member_before(event, principal)
+                {
+                    return Err(Invalid::NotAMember(principal));
                 }
                 Ok(())
             }
@@ -1532,6 +1579,7 @@ impl State {
                 | EventBody::DeviceRemoved(_)
                 | EventBody::OwnerAdded(_)
                 | EventBody::OwnerRemoved(_)
+                | EventBody::MemberRemoved(_)
                 | EventBody::Unknown { .. } => Ok(()),
             };
         };
@@ -1583,6 +1631,7 @@ impl State {
             | EventBody::DeviceRemoved(_)
             | EventBody::OwnerAdded(_)
             | EventBody::OwnerRemoved(_)
+            | EventBody::MemberRemoved(_)
             | EventBody::BundleMoved(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
             EventBody::BundleCreated(created) => match created.state {
                 BundleState::Draft => Ok(()),
@@ -1661,7 +1710,8 @@ impl State {
         }
     }
 
-    /// Refuses a member invite for a handle that a member has, or another member invite that is
+    /// Refuses a member invite for a handle that a member has or had until they were removed, or
+    /// another member invite that is
     /// open at `now_ms`: one nobody redeemed and that has not expired. Run by the author before
     /// signing, beside [`State::check_policy`], which knows no clock. A leaked invite can still
     /// give two members one handle; [`State::shares_handle`] flags them.
@@ -1676,16 +1726,18 @@ impl State {
         let InviteKind::Member { handle } = &signed.statement.kind else {
             return Ok(());
         };
-        let of_a_member = workforce
-            .members
-            .values()
-            .any(|member| member.handle == *handle);
+        let of_a_member = self.members().any(|(_, member)| member.handle == *handle);
+        // What they wrote and the old mentions of them would read as those of the new member.
+        let of_a_former_member =
+            (self.former_members()).any(|(_, member, _)| member.handle == *handle);
         let of_an_open_invite = workforce.invites.values().any(|invite| {
             self.is_open(invite, now_ms)
                 && matches!(&invite.kind, InviteKind::Member { handle: other } if other == handle)
         });
         if of_a_member || of_an_open_invite {
             Err(PolicyViolation::HandleTaken(handle.clone()))
+        } else if of_a_former_member {
+            Err(PolicyViolation::HandleOfFormerMember(handle.clone()))
         } else {
             Ok(())
         }
@@ -1824,6 +1876,32 @@ impl State {
         }
     }
 
+    /// What is asked of the removal of a member before it is signed, as
+    /// [`State::check_may_remove`] asks it for a device. That the signer is an owner is checked
+    /// for every statement of one.
+    fn check_may_remove_member(
+        &self,
+        signed: &Signed<MemberRemoved>,
+    ) -> Result<(), PolicyViolation> {
+        let principal = signed.statement.principal;
+        if self.removal_of_member(principal).is_some() {
+            return Err(PolicyViolation::MemberAlreadyRemoved(
+                self.principal_label(&principal),
+            ));
+        }
+        match self.role_of(&principal) {
+            None => Err(PolicyViolation::NotAMember(principal)),
+            Some(Role::Founder) => Err(PolicyViolation::RemovesFounder),
+            Some(Role::Owner | Role::Member) if principal == signed.signer => {
+                Err(PolicyViolation::RemovesThemselves)
+            }
+            Some(Role::Owner) if self.role_of(&signed.signer) != Some(Role::Founder) => Err(
+                PolicyViolation::RemovesOwner(self.principal_label(&principal)),
+            ),
+            Some(Role::Owner | Role::Member) => Ok(()),
+        }
+    }
+
     /// Checks the rules that depend on the current policy and item states. Run by the author
     /// before signing; see the module documentation for why peers do not repeat it.
     pub fn check_policy(&self, body: &EventBody) -> Result<(), PolicyViolation> {
@@ -1886,6 +1964,7 @@ impl State {
             | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => Ok(()),
             EventBody::DeviceRemoved(signed) => self.check_may_remove(signed),
+            EventBody::MemberRemoved(signed) => self.check_may_remove_member(signed),
             EventBody::OwnerAdded(signed) => {
                 let principal = signed.statement.principal;
                 match self.check_owner_change(&signed.signer, principal)? {

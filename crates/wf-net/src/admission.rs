@@ -9,9 +9,8 @@
 
 use iroh::endpoint::{Connection, ConnectionError};
 use wf_core::encoding;
-use wf_core::event::DeviceRemoved;
-use wf_core::identity::{DeviceKey, Signed};
-use wf_core::removal::Standing;
+use wf_core::identity::DeviceKey;
+use wf_core::removal::{SignedRemoval, Standing};
 
 use crate::log::{LogError, SyncLog};
 
@@ -23,8 +22,8 @@ const REMOVED: u32 = 410;
 pub enum Refusal {
     /// It is not bound to a member of the workforce.
     NotAMember,
-    /// It was removed, by what this says.
-    Removed(Signed<DeviceRemoved>),
+    /// It was removed, by itself or with its member, by what this says.
+    Removed(SignedRemoval),
 }
 
 /// Whether the workforce of `log` answers `device`, on any protocol but joining.
@@ -77,19 +76,23 @@ impl Refusal {
 
 #[cfg(test)]
 mod tests {
-    use wf_core::event::EventBody;
-    use wf_core::testing::Fixture;
+    use wf_core::testing::{Fixture, member_removal};
 
     use super::*;
 
     #[test]
     fn a_refusal_arrives_as_it_was_sent() {
         let fixture = Fixture::new(2);
-        let EventBody::DeviceRemoved(signed) = fixture.remove_device(0, fixture.devices[1].key())
-        else {
-            unreachable!("a removal is a `DeviceRemoved`")
-        };
-        for refusal in [Refusal::NotAMember, Refusal::Removed(signed)] {
+        let of_device = fixture.remove_device(0, fixture.devices[1].key());
+        let of_member = member_removal(
+            &fixture.founder,
+            fixture.workforce(),
+            fixture.devices[0].key(),
+            fixture.member.key(),
+        );
+        let removals = [of_device, of_member]
+            .map(|body| Refusal::Removed(SignedRemoval::of(&body).expect("a removal")));
+        for refusal in [Refusal::NotAMember].into_iter().chain(removals) {
             let (code, reason) = refusal.to_close();
             // More than fits into one packet next to the rest would be cut off.
             assert!(reason.len() < 512, "{}", reason.len());

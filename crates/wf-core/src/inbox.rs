@@ -188,7 +188,8 @@ pub fn permission_waits(agent: Option<&str>, what: &str, session: SessionId) -> 
 impl State {
     /// What waits on `principal`, the item changed last first. What waits on a principal, whoever
     /// it is (a review step or a recovery step for the principal), waits on every
-    /// member; a blocker, a mention or a draft waits on the principal it names. Permission requests
+    /// member; a blocker, a mention or a draft waits on the principal it names, and a blocker that
+    /// would wait on who was removed on every owner. Permission requests
     /// are held by the daemon and are not part of the state.
     pub fn inbox(&self, principal: PrincipalKey) -> Vec<InboxEntry> {
         let mut entries: Vec<_> = self
@@ -272,7 +273,12 @@ impl State {
             }
         }
         for blocker in self.standing_blockers() {
-            if blocker.waits_on == WaitsOn::Principal(principal) {
+            let waits_on_them = match blocker.waits_on {
+                WaitsOn::Principal(waited_on) => waited_on == principal,
+                WaitsOn::Owners => self.is_owner(&principal),
+                WaitsOn::Supervisor | WaitsOn::Agent(_) => false,
+            };
+            if waits_on_them {
                 let Some(crate::item::TaskEntry::Live(item)) = self.task(blocker.item) else {
                     continue;
                 };

@@ -617,7 +617,7 @@ mod tests {
             .unwrap()
             .flags[0];
         assert!(
-            flag.contains(&format!("wf fork --exclude {}", other.fmt_short())),
+            flag.contains(&format!("wf members remove {}", other.fmt_short())),
             "{flag}"
         );
 

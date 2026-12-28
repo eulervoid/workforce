@@ -19,6 +19,9 @@ pub enum WaitsOn {
     Agent(AgentId),
     /// The blocker mentions this principal first, or no one is named and there is no supervisor.
     Principal(PrincipalKey),
+    /// It would wait on somebody who is no member any more, or on an agent of theirs: the owners
+    /// answer in their place, each of whom has it in the inbox.
+    Owners,
 }
 
 /// A blocker that holds up a task ([`Task::standing_blockers`]) and who it waits on.
@@ -31,21 +34,32 @@ pub struct StandingBlocker {
 
 impl State {
     /// Who the open blocker `comment` on `item` waits on: the first principal or agent it mentions,
-    /// otherwise a supervisor, otherwise the principal of whoever wrote it.
+    /// otherwise a supervisor, otherwise the principal of whoever wrote it. The owners stand in for
+    /// a principal who was removed, and for their agents.
     pub fn waits_on(&self, comment: &Comment) -> WaitsOn {
+        let writer = comment.by.principal();
+        let or_owners = |principal: PrincipalKey| match self.member(&principal) {
+            Some(_) => WaitsOn::Principal(principal),
+            None => WaitsOn::Owners,
+        };
         let mentioned = comment.tokens.iter().find_map(|token| match token {
-            Token::Mention(mention) => self.mention(mention),
+            Token::Mention(mention) => match self.mention(mention) {
+                Some(target) => Some(match target {
+                    MentionTarget::Agent(agent) => WaitsOn::Agent(agent),
+                    MentionTarget::Session(session) => match self.session(session) {
+                        Some(session) => WaitsOn::Agent(session.agent().clone()),
+                        None => or_owners(writer),
+                    },
+                    MentionTarget::Principal(principal) => WaitsOn::Principal(principal),
+                }),
+                None => self.names_former_member(mention).then_some(WaitsOn::Owners),
+            },
             Token::ItemRef(_) | Token::CommentRef { .. } => None,
         });
         match mentioned {
-            Some(MentionTarget::Agent(agent)) => WaitsOn::Agent(agent),
-            Some(MentionTarget::Session(session)) => match self.session(session) {
-                Some(session) => WaitsOn::Agent(session.agent().clone()),
-                None => WaitsOn::Principal(comment.by.principal()),
-            },
-            Some(MentionTarget::Principal(principal)) => WaitsOn::Principal(principal),
+            Some(waits_on) => waits_on,
             None if self.has_supervisor() => WaitsOn::Supervisor,
-            None => WaitsOn::Principal(comment.by.principal()),
+            None => or_owners(writer),
         }
     }
 
@@ -77,7 +91,7 @@ impl State {
                 .agent(&agent.name, agent.principal)
                 .is_some_and(|definition| definition.roles.contains(AgentRole::Supervise)),
             WaitsOn::Agent(waited_on) => waited_on == agent,
-            WaitsOn::Principal(_) => false,
+            WaitsOn::Principal(_) | WaitsOn::Owners => false,
         }
     }
 

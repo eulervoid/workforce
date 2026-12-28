@@ -14,6 +14,7 @@ use crate::identity::{
 };
 use crate::item::{Priority, TaskEntry, TaskState};
 use crate::name::{Label, Requirement};
+use crate::removal::{Removed, SignedRemoval};
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::state::{Disposition, EventIndex, Joined, State, Trust};
 use crate::testing::*;
@@ -119,8 +120,8 @@ impl Simulation {
         take_in(&mut self.replicas[device], &mut self.logs[device], event);
     }
 
-    /// What is rare, and so has a stream of its own: a device is removed, a member becomes an owner
-    /// or no longer is one, or a device that joined writes, also as an owner, on whichever replica
+    /// What is rare, and so has a stream of its own: a device or a member is removed, a member becomes an
+    /// owner or no longer is one, or a device that joined writes, also as an owner, on whichever replica
     /// it meets, so that its feed equivocates.
     fn membership_step(&mut self, (operation, first, second, third): (u8, u8, u8, u8)) {
         let on = usize::from(first) % DEVICES;
@@ -150,6 +151,9 @@ impl Simulation {
         let member = members[usize::from(third) % members.len()];
         let mut invite_secret = None;
         let body = match (operation % 8, task) {
+            (1, _) if third % 4 == 0 => {
+                member_removal(&signer, self.fixture.workforce(), writer.key(), member)
+            }
             (0 | 1, _) => removal(&signer, self.fixture.workforce(), writer.key(), target),
             (2, Some(task)) => comment(task, &format!("by a joined device {third}")),
             (2 | 3, _) => create(&format!("by a joined device {third}")),
@@ -804,18 +808,24 @@ fn written_out_of_role(
         .collect()
 }
 
-/// The events that are not in the causal past of every removal of their author, worked out from
-/// the events alone. The removals that `counting` names are left out: they count though void.
+/// Whether `removed` wrote `event`: the device, or any device as the member.
+fn is_by(event: &Event, removed: Removed) -> bool {
+    match removed {
+        Removed::Device(device) => event.content.author == device,
+        Removed::Member(principal) => event.content.actor.principal() == principal,
+    }
+}
+
+/// The events that are not in the causal past of every removal of their author, as a device or as a
+/// member, worked out from the events alone. The removals that `counting` names are left out: they count though void.
 fn written_after_removal(events: &[Event], counting: &BTreeSet<EventId>) -> BTreeSet<EventId> {
     let by_id: BTreeMap<EventId, &Event> = events.iter().map(|event| (event.id(), event)).collect();
     let mut unseen = BTreeSet::new();
     for removal in counting {
         let past = causal_past(&by_id, *removal);
-        let EventBody::DeviceRemoved(signed) = &by_id[removal].content.body else {
-            unreachable!("a removal is a `DeviceRemoved`")
-        };
-        let of_device = |event: &&Event| event.content.author == signed.statement.device;
-        let ids = events.iter().filter(of_device).map(Event::id);
+        let signed = SignedRemoval::of(&by_id[removal].content.body).expect("it is a removal");
+        let of_removed = |event: &&Event| is_by(event, signed.removes());
+        let ids = events.iter().filter(of_removed).map(Event::id);
         unseen.extend(ids.filter(|id| !past.contains(id) && !counting.contains(id)));
     }
     unseen
@@ -848,10 +858,11 @@ proptest! {
         let void = void_events(&reference);
         let unseen = written_after_removal(&simulation.authored, &counting);
         prop_assert!(unseen.is_subset(&void));
-        let removed: BTreeSet<DeviceKey> =
-            reference.removals().iter().map(|removal| removal.device()).collect();
+        let is_of_removed = |event: &Event| {
+            reference.removals().iter().any(|removal| is_by(event, removal.removes()))
+        };
         let of_removed = simulation.authored.iter().filter(|event| {
-            removed.contains(&event.content.author) && void.contains(&event.id())
+            is_of_removed(event) && void.contains(&event.id())
         });
         for event in of_removed {
             let joined_void = reference.principal_of(&event.content.author).is_none();
@@ -871,9 +882,9 @@ proptest! {
         prop_assert!(out_of_role.is_subset(&void));
         for event in simulation.authored.iter().filter(|event| void.contains(&event.id())) {
             let author = event.content.author;
-            let may_write = !removed.contains(&author) && reference.principal_of(&author).is_some();
-            let removes_device = matches!(event.content.body, EventBody::DeviceRemoved(_));
-            prop_assert!(!may_write || removes_device || out_of_role.contains(&event.id()));
+            let may_write = !is_of_removed(event) && reference.principal_of(&author).is_some();
+            let is_removal = SignedRemoval::of(&event.content.body).is_some();
+            prop_assert!(!may_write || is_removal || out_of_role.contains(&event.id()));
         }
 
         // Folding everything again changes nothing.
@@ -947,6 +958,7 @@ fn the_generator_exercises_removals() {
     let (mut void, mut void_removals, mut mutual, mut joined_void, mut equivocated) =
         (0, 0, 0, 0, 0);
     let (mut as_owner, mut out_of_role, mut as_later_bound) = (0, 0, 0);
+    let (mut members_removed, mut void_of_members) = (0, 0);
     for _ in 0..200 {
         let mut some = |count: usize| -> Vec<Operation> {
             (0..count)
@@ -977,16 +989,21 @@ fn the_generator_exercises_removals() {
         void_removals += simulation
             .authored
             .iter()
-            .filter(|event| matches!(event.content.body, EventBody::DeviceRemoved(_)))
+            .filter(|event| SignedRemoval::of(&event.content.body).is_some())
             .filter(|event| of_void.contains(&event.id()))
             .count();
         let removals = state.removals();
         mutual += usize::from(removals.iter().any(|one| {
             removals.iter().any(|other| {
-                one.device() == other.signed.statement.written_by
-                    && other.device() == one.signed.statement.written_by
+                one.removes() == Removed::Device(other.signed.written_by())
+                    && other.removes() == Removed::Device(one.signed.written_by())
             })
         }));
+        members_removed += state.former_members().count();
+        void_of_members += (simulation.authored.iter())
+            .filter(|event| of_void.contains(&event.id()))
+            .filter(|event| (state.removal_of_member(event.content.actor.principal())).is_some())
+            .count();
         joined_void += (state.void_events())
             .filter(|(device, _)| state.principal_of(device).is_none())
             .count();
@@ -1003,14 +1020,17 @@ fn the_generator_exercises_removals() {
             equivocated,
             as_owner,
             out_of_role,
-            as_later_bound
+            as_later_bound,
+            members_removed,
+            void_of_members
         ]
         .iter()
         .all(|count| *count > 3),
         "{void} void events, {void_removals} void removals, {mutual} histories with devices that \
          removed each other, {joined_void} devices joined after a removal, {equivocated} removed \
          devices with an equivocated feed, {as_owner} acts of owners, {out_of_role} of who was \
-         none, {as_later_bound} events of devices as whom a later binding made them"
+         none, {as_later_bound} events of devices as whom a later binding made them, \
+         {members_removed} removed members, {void_of_members} void events of theirs"
     );
 }
 

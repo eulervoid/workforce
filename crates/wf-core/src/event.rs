@@ -653,6 +653,17 @@ pub struct OwnerRemoved {
     pub written_by: DeviceKey,
 }
 
+/// Removes a member from the workforce with all their devices, also one that joins later with an
+/// invite of theirs. What was written as them, by whatever device, counts only as far as it is in the
+/// causal past of this event; the rest is void (SPEC §6, Void events). Signed by an owner; for an
+/// owner, by the founder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberRemoved {
+    pub principal: PrincipalKey,
+    /// The device that writes the event, for the reason [`DeviceRemoved::written_by`] gives.
+    pub written_by: DeviceKey,
+}
+
 /// A statement that only an owner makes, as [`EventBody::signed_as_owner`] finds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignedAsOwner {
@@ -699,6 +710,7 @@ pub enum EventBody {
     DeviceRemoved(Signed<DeviceRemoved>),
     OwnerAdded(Signed<OwnerAdded>),
     OwnerRemoved(Signed<OwnerRemoved>),
+    MemberRemoved(Signed<MemberRemoved>),
     /// A body from a newer peer: its tag is not known here, or its payload does not decode, as with
     /// a variant this version lacks. Stored and relayed byte for byte, ignored by the fold.
     Unknown {
@@ -746,6 +758,7 @@ mod tag {
     pub const DEVICE_REMOVED: u16 = 34;
     pub const OWNER_ADDED: u16 = 35;
     pub const OWNER_REMOVED: u16 = 36;
+    pub const MEMBER_REMOVED: u16 = 37;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -795,6 +808,7 @@ impl EventBody {
             EventBody::DeviceRemoved(_) => "DeviceRemoved",
             EventBody::OwnerAdded(_) => "OwnerAdded",
             EventBody::OwnerRemoved(_) => "OwnerRemoved",
+            EventBody::MemberRemoved(_) => "MemberRemoved",
             EventBody::Unknown { .. } => "Unknown",
         }
     }
@@ -838,6 +852,7 @@ impl EventBody {
             | EventBody::DeviceRemoved(_)
             | EventBody::OwnerAdded(_)
             | EventBody::OwnerRemoved(_)
+            | EventBody::MemberRemoved(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -881,6 +896,7 @@ impl EventBody {
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::DeviceRemoved(_)
+            | EventBody::MemberRemoved(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -893,6 +909,7 @@ impl EventBody {
             EventBody::PolicySet(signed) => by(signed.signer, "sets the policy"),
             EventBody::WorkforceRenamed(signed) => by(signed.signer, "renames the workforce"),
             EventBody::ForkAnnounced(signed) => by(signed.signer, "announces a fork"),
+            EventBody::MemberRemoved(signed) => by(signed.signer, "removes a member"),
             EventBody::InviteCreated(signed) => match signed.statement.kind {
                 InviteKind::Member { .. } => by(signed.signer, "invites a member"),
                 InviteKind::Device => None,
@@ -976,6 +993,7 @@ impl EventBody {
             EventBody::DeviceRemoved(body) => body.serialize(serializer),
             EventBody::OwnerAdded(body) => body.serialize(serializer),
             EventBody::OwnerRemoved(body) => body.serialize(serializer),
+            EventBody::MemberRemoved(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -1018,6 +1036,7 @@ impl EventBody {
             EventBody::DeviceRemoved(body) => (tag::DEVICE_REMOVED, encoding::encode(body)?),
             EventBody::OwnerAdded(body) => (tag::OWNER_ADDED, encoding::encode(body)?),
             EventBody::OwnerRemoved(body) => (tag::OWNER_REMOVED, encoding::encode(body)?),
+            EventBody::MemberRemoved(body) => (tag::MEMBER_REMOVED, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -1074,6 +1093,7 @@ impl EventBody {
             tag::DEVICE_REMOVED => EventBody::DeviceRemoved(encoding::decode(payload)?),
             tag::OWNER_ADDED => EventBody::OwnerAdded(encoding::decode(payload)?),
             tag::OWNER_REMOVED => EventBody::OwnerRemoved(encoding::decode(payload)?),
+            tag::MEMBER_REMOVED => EventBody::MemberRemoved(encoding::decode(payload)?),
             _ => return Ok(None),
         }))
     }

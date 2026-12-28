@@ -217,6 +217,7 @@ fn texts(body: &mut EventBody) -> Vec<&mut String> {
         | EventBody::DeviceRemoved(_)
         | EventBody::OwnerAdded(_)
         | EventBody::OwnerRemoved(_)
+        | EventBody::MemberRemoved(_)
         | EventBody::BundleMoved(_)
         | EventBody::Unknown { .. } => Vec::new(),
     }

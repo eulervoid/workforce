@@ -138,11 +138,19 @@ pub fn members(members: &[MemberView]) -> String {
     let mut table = table(&["MEMBER", "KEY", "ROLE", "DEVICES", "FLAGS"]);
     for member in members {
         table.add_row([
-            member.handle.clone(),
+            match &member.removed {
+                Some(_) => format!("{} (removed)", member.handle),
+                None => member.handle.clone(),
+            },
             member.principal.chars().take(10).collect(),
             member.role.name().to_string(),
             member.devices.join(", "),
-            member.flags.join(", "),
+            match &member.removed {
+                Some(removed) => {
+                    format!("removed by {} at {}", removed.by, short_time(removed.at))
+                }
+                None => member.flags.join(", "),
+            },
         ]);
     }
     format!("{table}\n")

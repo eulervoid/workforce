@@ -313,6 +313,9 @@ pub fn describe(body: &EventBody) -> String {
                 signed.statement.principal.fmt_short()
             )
         }
+        EventBody::MemberRemoved(signed) => {
+            format!("member {} removed", signed.statement.principal.fmt_short())
+        }
         EventBody::Unknown { tag, .. } => {
             format!("unknown body {tag}")
         }
@@ -510,6 +513,7 @@ pub fn event_view(
         | EventBody::DeviceRemoved(_)
         | EventBody::OwnerAdded(_)
         | EventBody::OwnerRemoved(_)
+        | EventBody::MemberRemoved(_)
         | EventBody::Unknown { .. } => None,
     };
     EventView {

@@ -7,9 +7,9 @@ use common::SharedReplica;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use wf_core::event::{DeviceRemoved, EventBody};
 use wf_core::id::{EventId, TaskId};
-use wf_core::identity::{DeviceSigner, Signed};
+use wf_core::identity::DeviceSigner;
+use wf_core::removal::SignedRemoval;
 use wf_core::testing::*;
 use wf_net::{NetError, Network, Node, Refusal, admit};
 use wf_store::{RedbStore, Replica};
@@ -21,12 +21,10 @@ fn replica(fixture: &Fixture) -> SharedReplica<RedbStore> {
 }
 
 /// A replica of device 0 that removed device 1, and what the principal signed for it.
-fn after_the_removal(fixture: &Fixture) -> (SharedReplica<RedbStore>, Signed<DeviceRemoved>) {
+fn after_the_removal(fixture: &Fixture) -> (SharedReplica<RedbStore>, SignedRemoval) {
     let replica = replica(fixture);
     let body = fixture.remove_device(0, fixture.devices[1].key());
-    let EventBody::DeviceRemoved(signed) = body.clone() else {
-        unreachable!("a removal is a `DeviceRemoved`")
-    };
+    let signed = SignedRemoval::of(&body).expect("a removal");
     replica
         .lock()
         .author(&fixture.devices[0], fixture.founder_actor(), 2_000, body)

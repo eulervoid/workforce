@@ -520,3 +520,116 @@ async fn a_machine_that_does_not_answer_is_removed_and_the_removal_says_so() {
     let listed = device(&ada, "lost").await.unwrap();
     assert_eq!(listed["presence"], "removed", "{listed}");
 }
+
+/// Joins the principal `handle` with a machine called `name` to the workforce of `owner`, and
+/// waits until the owner has it.
+async fn joined_member(owner: &Machine, handle: &str, name: &str) -> Machine {
+    let invite = owner.json(&["invite", "member", handle]).await;
+    let code = invite["code"].as_str().unwrap();
+    let machine = Machine::start(Sandbox::new(), &[]).await;
+    connect(owner, &machine).await;
+    machine.json(&["join", code, "--name", name]).await;
+    wait_for("the owner lists the machine", || async {
+        device(owner, name).await.is_some()
+    })
+    .await;
+    machine
+}
+
+/// What `wf members` on `machine` says of `handle`.
+async fn member(machine: &Machine, handle: &str) -> Value {
+    let members = machine.json(&["members"]).await;
+    let mut members = members.as_array().unwrap().iter();
+    members
+        .find(|member| member["handle"] == handle)
+        .cloned()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_member_is_listed_as_removed_and_what_waited_on_them_waits_on_the_owner() {
+    if wf_core::testing::skip_without_iroh() {
+        return;
+    }
+    let ada = owner().await;
+    let bob = joined_member(&ada, "bob", "bobs-laptop").await;
+
+    // It refuses one who is no member, the founder, and to run for one who is no owner.
+    let error = ada.fail(&["members", "remove", "@carol"]).await;
+    assert!(error.contains("no member `@carol`"), "{error}");
+    let error = ada.fail(&["members", "remove", "@ada"]).await;
+    assert!(error.contains("founder"), "{error}");
+    let error = bob.fail(&["members", "remove", "@ada"]).await;
+    assert!(error.contains("only an owner removes a member"), "{error}");
+
+    let task = ada
+        .json(&["task", "add", "--open", "--title", "Add hello"])
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ada.json(&["comment", short(&task), "@bob which port?", "--block"])
+        .await;
+    let inbox = ada.text(&["inbox"]).await;
+    assert!(!inbox.contains("blocker"), "{inbox}");
+
+    let removed = ada.json(&["members", "remove", "@bob"]).await;
+    assert_eq!(removed["member"], "@bob", "{removed}");
+    assert_eq!(removed["devices"], serde_json::json!(["bobs-laptop"]));
+    assert_eq!(removed["not_synced"], serde_json::json!([]), "{removed}");
+    assert_eq!(removed["unreached"], serde_json::json!([]), "{removed}");
+    assert_eq!(removed["blockers_for_owners"], 1, "{removed}");
+    let stays_open = removed["stays_open"].to_string();
+    assert!(stays_open.contains("the origin"), "{stays_open}");
+    assert!(stays_open.contains("logins you share"), "{stays_open}");
+
+    let listed = member(&ada, "@bob").await;
+    assert_eq!(listed["removed"]["by"], "@ada", "{listed}");
+    assert!(listed["removed"]["at"].is_string(), "{listed}");
+    assert_eq!(listed["devices"], serde_json::json!(["bobs-laptop"]));
+    assert_eq!(member(&ada, "@ada").await["removed"], Value::Null);
+    let shown = ada.text(&["members"]).await;
+    assert!(shown.contains("@bob (removed)"), "{shown}");
+    assert!(shown.contains("removed by @ada at"), "{shown}");
+    let machine = device(&ada, "bobs-laptop").await.unwrap();
+    assert_eq!(machine["presence"], "removed", "{machine}");
+    let inbox = ada.text(&["inbox"]).await;
+    assert!(inbox.contains("blocker"), "{inbox}");
+    assert!(inbox.contains("Add hello"), "{inbox}");
+
+    let error = ada.fail(&["members", "remove", "@bob"]).await;
+    assert!(error.contains("removed already"), "{error}");
+    let error = ada.fail(&["invite", "member", "bob"]).await;
+    assert!(error.contains("who was removed"), "{error}");
+
+    let error = bob.fail(&["sync"]).await;
+    assert!(error.contains("could not sync"), "{error}");
+    let status = bob.text(&["status"]).await;
+    assert!(
+        status.contains("@ada removed this machine from the workforce"),
+        "{status}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_whose_machine_does_not_answer_is_removed_and_the_removal_says_so() {
+    if wf_core::testing::skip_without_iroh() {
+        return;
+    }
+    let ada = owner().await;
+    let bob = joined_member(&ada, "bob", "bobs-laptop").await;
+    let vm = joined(&ada, "vm").await;
+    bob.daemon.halt().await;
+    vm.daemon.halt().await;
+
+    // By the start of their key, as `wf members` shows it.
+    let key = member(&ada, "@bob").await["principal"].clone();
+    let removed = ada
+        .json(&["members", "remove", &key.as_str().unwrap()[..10]])
+        .await;
+    assert_eq!(removed["member"], "@bob", "{removed}");
+    assert_eq!(removed["not_synced"][0]["device"], "bobs-laptop");
+    assert_eq!(removed["not_synced"].as_array().unwrap().len(), 1);
+    assert_eq!(removed["unreached"][0]["device"], "vm", "{removed}");
+    assert_eq!(removed["unreached"].as_array().unwrap().len(), 1);
+}

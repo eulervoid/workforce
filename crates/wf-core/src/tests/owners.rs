@@ -9,16 +9,16 @@ use crate::testing::*;
 use crate::validate::{Invalid, PolicyViolation};
 
 /// `@ada`, the founder, with two devices, and the owners `@grace` and `@hopper`.
-struct Owners {
-    fixture: Fixture,
-    hopper: PrincipalSigner,
-    hoppers: DeviceSigner,
+pub(super) struct Owners {
+    pub(super) fixture: Fixture,
+    pub(super) hopper: PrincipalSigner,
+    pub(super) hoppers: DeviceSigner,
     /// What everybody has seen.
-    base: Peer,
+    pub(super) base: Peer,
 }
 
 impl Owners {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut owners = Self::members();
         for (now_ms, principal) in [
             (2_010, owners.fixture.member.key()),
@@ -30,7 +30,7 @@ impl Owners {
     }
 
     /// The same, before the founder made them owners.
-    fn members() -> Self {
+    pub(super) fn members() -> Self {
         let fixture = Fixture::new(2);
         let hopper = PrincipalSigner::from_bytes(&[70; 32]).unwrap();
         let hoppers = device(71);
@@ -47,26 +47,26 @@ impl Owners {
         }
     }
 
-    fn with_owner(&self, peer: &Peer, now_ms: u64, principal: PrincipalKey) -> Peer {
+    pub(super) fn with_owner(&self, peer: &Peer, now_ms: u64, principal: PrincipalKey) -> Peer {
         let mut peer = peer.clone();
         self.add(&mut peer, now_ms, principal);
         peer
     }
 
-    fn add(&self, peer: &mut Peer, now_ms: u64, principal: PrincipalKey) -> Event {
+    pub(super) fn add(&self, peer: &mut Peer, now_ms: u64, principal: PrincipalKey) -> Event {
         let (device, founder) = (&self.fixture.devices[0], &self.fixture.founder);
         let body = owner_added(&peer.state, device.key(), founder, now_ms, principal);
         peer.write(device, founder, now_ms, body)
     }
 
-    fn remove(&self, peer: &mut Peer, now_ms: u64, principal: PrincipalKey) -> Event {
+    pub(super) fn remove(&self, peer: &mut Peer, now_ms: u64, principal: PrincipalKey) -> Event {
         let (device, founder) = (&self.fixture.devices[0], &self.fixture.founder);
         let body = owner_removed(&peer.state, device.key(), founder, now_ms, principal);
         peer.write(device, founder, now_ms, body)
     }
 
     /// Grace writes `body` on her device.
-    fn grace(&self, peer: &mut Peer, now_ms: u64, body: EventBody) -> Event {
+    pub(super) fn grace(&self, peer: &mut Peer, now_ms: u64, body: EventBody) -> Event {
         peer.write(
             &self.fixture.member_device,
             &self.fixture.member,
@@ -75,7 +75,7 @@ impl Owners {
         )
     }
 
-    fn renames(&self, peer: &mut Peer, now_ms: u64, name: &str) -> Event {
+    pub(super) fn renames(&self, peer: &mut Peer, now_ms: u64, name: &str) -> Event {
         let (device, grace) = (&self.fixture.member_device, &self.fixture.member);
         let body = renamed_by(&peer.state, device.key(), grace, now_ms, name);
         self.grace(peer, now_ms, body)
@@ -90,14 +90,14 @@ impl Owners {
         )
     }
 
-    fn roles(&self, peer: &Peer) -> [Option<Role>; 3] {
+    pub(super) fn roles(&self, peer: &Peer) -> [Option<Role>; 3] {
         [&self.fixture.founder, &self.fixture.member, &self.hopper]
             .map(|principal| peer.state.role_of(&principal.key()))
     }
 }
 
 /// Peers that take in the events of `sides` in every order end in the same state, which is returned.
-fn in_every_order(base: &Peer, sides: &[&Peer]) -> Peer {
+pub(super) fn in_every_order(base: &Peer, sides: &[&Peer]) -> Peer {
     fn merged(peer: Peer, left: &[&Peer], results: &mut Vec<Peer>) {
         if left.is_empty() {
             results.push(peer);
@@ -121,7 +121,7 @@ fn in_every_order(base: &Peer, sides: &[&Peer]) -> Peer {
 }
 
 /// What the author is told, and what a peer says to the event of who wrote it all the same.
-fn refused(
+pub(super) fn refused(
     peer: &Peer,
     device: &DeviceSigner,
     principal: &PrincipalSigner,

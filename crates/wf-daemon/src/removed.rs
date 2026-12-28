@@ -1,4 +1,5 @@
-//! What a machine does that was removed from a workforce, as far as it can learn of it.
+//! What a machine does that was removed from a workforce, by itself or with its member, as far as
+//! it can learn of it.
 //!
 //! Its own log rarely says so: every device that knows of the removal refuses to sync. The refusal
 //! brings what the principal signed instead, which is checked against the log here and kept next to
@@ -10,8 +11,8 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 use wf_core::encoding;
-use wf_core::event::DeviceRemoved;
-use wf_core::identity::{DeviceKey, PrincipalKey, Signed};
+use wf_core::identity::{DeviceKey, PrincipalKey};
+use wf_core::removal::SignedRemoval;
 use wf_core::state::State;
 
 use crate::peers::{PeerOutcome, PeerSync};
@@ -21,7 +22,7 @@ use crate::{Daemon, Loaded, StorageHandle};
 #[derive(Clone, Debug)]
 pub struct RemovalNotice {
     path: PathBuf,
-    shown: Arc<watch::Sender<Option<Signed<DeviceRemoved>>>>,
+    shown: Arc<watch::Sender<Option<SignedRemoval>>>,
 }
 
 impl RemovalNotice {
@@ -42,7 +43,7 @@ impl RemovalNotice {
         }
         let shown = self.shown.borrow();
         let signed = shown.as_ref()?;
-        state.shows_removal(signed, own).then_some(signed.signer)
+        state.shows_removal(signed, own).then_some(signed.by())
     }
 
     /// Takes in what the syncs in `results` came to: a removal of `own` that one of the devices
@@ -80,12 +81,12 @@ impl RemovalNotice {
     }
 
     /// Changes when another device showed the removal.
-    pub(crate) fn watch(&self) -> watch::Receiver<Option<Signed<DeviceRemoved>>> {
+    pub(crate) fn watch(&self) -> watch::Receiver<Option<SignedRemoval>> {
         self.shown.subscribe()
     }
 }
 
-fn read(path: &Path) -> Option<Signed<DeviceRemoved>> {
+fn read(path: &Path) -> Option<SignedRemoval> {
     encoding::decode(&std::fs::read(path).ok()?).ok()
 }
 

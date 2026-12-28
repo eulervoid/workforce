@@ -21,6 +21,7 @@ use super::app::{Request, Scroll};
 use super::diff::{LineComment, PostedComment};
 use crate::cli::{TaskGrouping, TaskOrder};
 use crate::commands::sorted_views;
+use crate::devices::MemberRemovalView;
 use crate::rendered::RenderedText;
 use crate::transcript::{Format, WideTables};
 use crate::view::{BundleSummary, Flag, TaskGroup, TaskRefView};
@@ -621,22 +622,34 @@ impl Snapshot {
 pub struct MemberRow {
     /// `@bob`.
     pub label: String,
-    pub role: Role,
+    pub standing: MemberStanding,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MemberStanding {
+    Member(Role),
+    Removed(MemberRemovalView),
 }
 
 fn member_rows(state: &State) -> Vec<MemberRow> {
-    let mut rows: Vec<MemberRow> = state
+    let mut members: Vec<(Role, String)> = state
         .members()
-        .map(|(principal, member)| MemberRow {
-            label: state.principal_label(principal),
-            role: member.role,
-        })
+        .map(|(principal, member)| (member.role, state.principal_label(principal)))
         .collect();
-    if rows.len() < 2 {
-        return Vec::new();
-    }
-    rows.sort_by(|one, other| (one.role, &one.label).cmp(&(other.role, &other.label)));
-    rows
+    members.sort();
+    let members = members.into_iter().map(|(role, label)| MemberRow {
+        label,
+        standing: MemberStanding::Member(role),
+    });
+    // The removed ones last.
+    let former = state
+        .former_members()
+        .map(|(principal, _, removal)| MemberRow {
+            label: state.principal_label(principal),
+            standing: MemberStanding::Removed(MemberRemovalView::of(state, removal)),
+        });
+    let rows: Vec<MemberRow> = members.chain(former).collect();
+    if rows.len() < 2 { Vec::new() } else { rows }
 }
 
 fn counts(state: &State, graph: &DependencyGraph) -> Counts {

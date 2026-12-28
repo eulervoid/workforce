@@ -294,7 +294,12 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Device(command) => {
             crate::devices::device(json, mode, command, open(json, movable, data, cwd)?)
         }
-        Command::Members => crate::devices::members(json, &open(json, movable, data, cwd)?),
+        Command::Members { command: None } => {
+            crate::devices::members(json, &open(json, movable, data, cwd)?)
+        }
+        Command::Members {
+            command: Some(MembersCommand::Remove(args)),
+        } => crate::remove::remove_member(json, mode, open(json, movable, data, cwd)?, &args),
         Command::Fork {
             command: Some(ForkCommand::List),
             ..

@@ -264,6 +264,7 @@ impl State {
             | EventBody::DeviceRemoved(_)
             | EventBody::OwnerAdded(_)
             | EventBody::OwnerRemoved(_)
+            | EventBody::MemberRemoved(_)
             | EventBody::TaskEdited(_)
             | EventBody::TaskMoved(_)
             | EventBody::TaskLinked(_)
@@ -374,6 +375,7 @@ impl State {
                     | EventBody::DeviceRemoved(_)
                     | EventBody::OwnerAdded(_)
                     | EventBody::OwnerRemoved(_)
+                    | EventBody::MemberRemoved(_)
                     | EventBody::Unknown { .. }
             )
         {
@@ -408,7 +410,16 @@ impl State {
                 for member in workforce.members.values_mut() {
                     member.devices.remove(&signed.statement.device);
                 }
-                workforce.end_sessions_on(signed.statement.device, stamp);
+                let removed = signed.statement.device;
+                workforce.end_sessions(stamp, |session| session.device == removed);
+            }
+            EventBody::MemberRemoved(signed) => {
+                // The member stays known, for what they wrote ([`State::former_members`]).
+                let removed = signed.statement.principal;
+                if let Some(member) = workforce.members.get_mut(&removed) {
+                    member.devices.clear();
+                }
+                workforce.end_sessions(stamp, |session| session.agent.principal == removed);
             }
             EventBody::OwnerAdded(crate::identity::Signed {
                 statement: crate::event::OwnerAdded { principal, .. },
@@ -868,12 +879,13 @@ impl Workforce {
         }
     }
 
-    /// Ends the sessions that `device` had when the removal at `stamp` was written, and opens what
-    /// it worked on. Every session of it that counts is folded by now: the removal had seen it.
-    fn end_sessions_on(&mut self, device: DeviceKey, stamp: Stamp) {
+    /// Ends the sessions that `was_removed` names, those of the device or the member that the
+    /// removal at `stamp` removed, and opens what they worked on. Every one of them that counts is
+    /// folded by now: the removal had seen it.
+    fn end_sessions(&mut self, stamp: Stamp, was_removed: impl Fn(&Session) -> bool) {
         let mut worked_on = BTreeSet::new();
         for session in self.sessions.values_mut() {
-            if session.device != device {
+            if !was_removed(session) {
                 continue;
             }
             session.end(Ended {

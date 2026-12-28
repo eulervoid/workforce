@@ -13,6 +13,7 @@ mod holds;
 mod inbox;
 mod items;
 mod lifecycle;
+mod member_removals;
 mod members;
 mod owners;
 mod placement;
