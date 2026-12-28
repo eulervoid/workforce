@@ -135,8 +135,8 @@ workforce is open to every member, from the first task on:
 
 A transcript and work not committed yet are read from the machine that has them, while it is online.
 Your keys, your machine config and the other branches of your checkout stay with you. There is no way
-to hide a task or a session from a member, nor to take back what they have read; leaving a member
-out takes a [fork](#losing-a-machine-fork).
+to hide a task or a session from a member, nor to take back what they have read. You can
+[remove a member](#removing-a-member) later, and they get nothing new from then on.
 
 ```sh
 wf invite member bob             # prints a wfi2... code for @bob; --expires as for a device
@@ -144,7 +144,7 @@ wf invite member bob             # prints a wfi2... code for @bob; --expires as 
 
 With the code it says in one line what `@bob` will be able to read.
 
-A handle that a member has, or that another open member invite names, is refused. Bob joins as a
+A handle that a member has or had, or that another open member invite names, is refused. Bob joins as a
 device joins, on his own machine, inside a clone of the repository:
 
 ```sh
@@ -175,10 +175,10 @@ member `@bob/coder`. Each sees their own inbox: a blocker waits on the principal
 on the one it names. Bob adds his other machines with `wf invite device` on the machine that has his
 principal key.
 
-`wf members` lists every member with their key, role and machines. A member invite that leaked and
+`wf members` lists every member with their key, role and machines, and last those who were removed. A member invite that leaked and
 was redeemed twice, by two machines that could not see each other, makes two members with one
-handle: `wf members` flags both, a mention of the handle names neither, and the fix is a fork that
-leaves one out by their key (`wf fork --exclude <key>`, see [Losing a machine](#losing-a-machine-fork)).
+handle: `wf members` flags both, a mention of the handle names neither, and the fix is to
+[remove](#removing-a-member) the one who does not belong, by their key (`wf members remove <key>`).
 
 ## Commits across devices
 
@@ -302,6 +302,7 @@ stops the session after its current turn.
 wf device list                   # name, principal, hardware, sessions, last seen or gone, flags
 wf device edit --name desktop    # what this machine says about itself
 wf members                       # members with their keys, roles and machines, and flags
+wf members remove @bob           # owners: a member leaves, with all their machines
 wf owner add @bob                # the founder: make a member an owner
 wf owner remove @bob             # the founder: take that back
 wf rename "acme labs"            # owners: give the workforce another name
@@ -320,7 +321,7 @@ policy or rename the workforce, unless they made another member an owner:
 |---|---|---|---|
 | tasks, comments, sessions, reviews, their own agents and machines | yes | yes | yes |
 | set the policy, rename the workforce, invite members | | yes | yes |
-| remove machines of other members | | of those who are no owners | yes |
+| remove other members, or machines of theirs | | those who are no owners | yes |
 | add and remove owners | | | yes |
 
 `wf owner add` and `wf owner remove` need the founder's principal key and do not work from inside an
@@ -333,7 +334,7 @@ that member wrote. So run `wf sync` first, unless you remove them because you do
 did. An invite of theirs that you had synced can still be used until it expires.
 
 If you add and remove the same owner from two machines that have not synced, the removal wins. There
-is no way to hand over the founder's place; a [fork](#losing-a-machine-fork) has a founder of its own,
+is no way to hand over the founder's place; a [fork](#losing-the-founders-key-or-splitting-up-fork) has a founder of its own,
 and starts without other owners.
 
 ## The daemon
@@ -406,23 +407,64 @@ afresh can, also under the old name.
 
 **If the machine held your principal key, removing it is not enough**: whoever has the key can add
 machines again. `wf join` never puts your key on a machine, so that is the one where you ran `wf init`,
-where you accepted a member invite, and any you copied the key to. Then [fork](#losing-a-machine-fork).
+where you accepted a member invite, and any you copied the key to. What helps then depends on whose
+key it was:
 
-## Losing a machine: fork
+* **The founder's**: [fork](#losing-the-founders-key-or-splitting-up-fork).
+* **Another member's**: an owner [removes that member](#removing-a-member) (the founder, if they are an owner), and
+  invites them again under another handle.
 
-If a lost machine held your principal key, start a new workforce with a new key. Any other machine
-you only [remove](#removing-a-machine). A fork is also how you leave out a member. The tasks, bundles, comments and
-history carry over; what you leave out does not.
+## Removing a member
 
 ```sh
-wf fork --exclude laptop --new-principal   # when the lost machine held your principal key
-wf fork --exclude @bob           # a member as @handle or by the start of their key, a device by name or the start of its key
+wf members remove @bob           # or the start of their key, as `wf members` shows it
+```
+
+An [owner](#owners) removes members who are no owners, and the founder anyone else. No one removes the
+founder or themselves: ask an owner if you want to leave. The command needs your principal key and does not work from
+inside an agent session. It works as for a machine: it syncs first, says what will happen, and asks at a
+terminal. Then, for all of Bob's machines at once:
+
+* **No machine answers his any more**, and his agents stop. Machines that were not reached go on answering
+  them until they sync.
+* **What he and his agents wrote that had not arrived when you removed him does not count.** Nor does
+  anything he signs later: his principal key and his open invites are worth nothing, also the invites of
+  new members he made as an owner.
+* **His sessions end**, and others can take the tasks and reviews.
+* **Blockers that waited on him or his agents wait on the owners**: each owner has them in `wf inbox`.
+* **His tasks, drafts and comments stay**, under his handle. A mention of him asks no one.
+
+`wf members` and the dashboard go on listing him, with who removed him and when.
+
+**Some things wf cannot close**, and the command lists them. Do these yourself:
+
+* take his access to the origin away, on GitHub or wherever it is hosted;
+* replace the logins you shared with him, such as API keys and accounts of harnesses;
+* what his machines have already, the code, the transcripts and the log, stays there.
+
+A removal cannot be undone. To have Bob back, invite him as a new member, with another handle: `@bob` stays with what
+he wrote, so that nobody else is taken for him.
+
+## Losing the founder's key, or splitting up: fork
+
+A fork is a new workforce that goes on from the history of this one. You need it in two cases:
+
+* **The founder's principal key was lost or stolen**: the fork has a new key.
+* **You split up**: some of you want to go on separately, with a founder of their own.
+
+It is not for removing someone: [remove the machine](#removing-a-machine) or [the
+member](#removing-a-member) instead, and everyone else stays where they are. The tasks, bundles, comments and
+history carry over to a fork; what you leave out does not.
+
+```sh
+wf fork --exclude laptop --new-principal   # when the lost machine held the founder's key
+wf fork --exclude @bob           # split up: a member as @handle or by the start of their key, a device by name or the start of its key
 wf fork --exclude @bob --name acme         # its name; without it, the old one and "(fork)"
 wf fork list                     # what this workforce was forked from, and the forks announced in it
 wf fork accept <id>              # on each remaining device: follow the fork
 ```
 
-A machine you removed before is left out of the fork without `--exclude`.
+A machine or a member you removed before is left out of the fork without `--exclude`.
 
 Both `wf fork` and `wf fork accept` change `.workforce.toml` in the checkout to name the fork. Commit
 it, unless you keep it out of git, or other checkouts stay with the old workforce.
