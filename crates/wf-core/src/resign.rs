@@ -1307,6 +1307,7 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
         | EventBody::TargetMoved(_)
         | EventBody::BundleCreated(_)
         | EventBody::HoldPlaced(_)
+        | EventBody::DeviceRemoved(_)
         | EventBody::Unknown { .. } => body.clone(),
         EventBody::TaskCreated(created) => EventBody::TaskCreated(TaskCreated {
             bundle: created.bundle.map(|bundle| rename_id(bundle, rename)),
@@ -1550,6 +1551,7 @@ impl Rewriter {
             | EventBody::DraftRead(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
+            | EventBody::DeviceRemoved(_)
             | EventBody::Unknown { .. }) => body,
         }
     }

@@ -298,6 +298,7 @@ impl State {
             | EventBody::CheckRun(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
+            | EventBody::DeviceRemoved(_)
             | EventBody::DraftRead(_)
             | EventBody::Unknown { .. } => return None,
         };

@@ -51,6 +51,8 @@ pub enum JoinRefusal {
     NotServed,
     #[error("this device could not read its log")]
     Unreadable,
+    #[error("the device that made the invite was removed")]
+    Withdrawn,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -186,6 +188,9 @@ impl State {
         // The device that redeemed the invite may ask again: its join may not have finished.
         if known.redeemed_by.iter().any(|redeemer| *redeemer != device) {
             return Err(JoinRefusal::Redeemed);
+        }
+        if known.redeemed_by.is_empty() && self.is_withdrawn(known) {
+            return Err(JoinRefusal::Withdrawn);
         }
         Ok(())
     }

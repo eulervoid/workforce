@@ -8,13 +8,14 @@ use crate::autonomy::Autonomy;
 use crate::crdt::{Lww, Stamp};
 use crate::event::{AgentDefined, DeviceProfile, Event, EventBody, EventBuilder, InviteKind};
 use crate::hlc::Hlc;
-use crate::hold::Hold;
+use crate::hold::{Hold, HoldScope};
 use crate::id::{BundleId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, InviteKey, PrincipalKey, Role};
 use crate::item::{Bundle, Item, Task, TaskEntry};
 use crate::name::{AgentName, Handle, HarnessName, Requirement};
 use crate::policy::{BranchName, DEFAULT_POLICY_TOML, Policy, PolicyError, UnknownKey};
 use crate::remedy::Remedy;
+use crate::removal::{AppliedRemoval, Join, Removal, Removals};
 use crate::session::{AgentRoles, Session, SessionRole};
 use crate::sync::{FeedVersion, Versions};
 use crate::target::TargetChain;
@@ -31,7 +32,7 @@ pub const MAX_PENDING_BINDINGS: usize = 64;
 /// Bumped whenever the same log folds to another state than before: a body or a variant this
 /// version learned to read, a changed rule of admission or of the fold. A state folded under
 /// another version is folded again from the log.
-pub const FOLD_VERSION: u32 = 7;
+pub const FOLD_VERSION: u32 = 8;
 
 /// Whether an event's signatures still need checking. The store only holds verified events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +67,7 @@ impl Default for PolicyDoc {
 pub struct Member {
     pub handle: Handle,
     pub role: Role,
+    /// The devices bound to the member that were not removed.
     pub devices: BTreeSet<DeviceKey>,
     pub joined: Joined,
 }
@@ -204,6 +206,10 @@ pub struct EventIndex {
     pub(crate) known: BTreeMap<EventId, Known>,
     /// Events that some applied event names as its `prev`.
     pub(crate) extended: BTreeSet<EventId>,
+    /// The joins of each device in this workforce: several only when its feed equivocated.
+    pub(crate) joins: BTreeMap<DeviceKey, BTreeMap<EventId, Join>>,
+    /// Every removal of a device, also one that does not count.
+    pub(crate) removals: BTreeMap<EventId, AppliedRemoval>,
 }
 
 /// A device bound to a principal: by genesis, or by redeeming an invite.
@@ -223,6 +229,8 @@ pub struct Invite {
     pub principal: PrincipalKey,
     pub key: InviteKey,
     pub expires_ms: u64,
+    /// The device it was made on.
+    pub made_on: DeviceKey,
     /// Every device whose `DeviceBound` or `MemberJoined` used this invite.
     pub redeemed_by: BTreeSet<DeviceKey>,
 }
@@ -296,6 +304,24 @@ pub struct DeviceInfo<'a> {
     pub invite_redeemed_twice: bool,
     /// The lowest `seq` at which the device's feed forked.
     pub equivocated: Option<u64>,
+    /// Who removed it and when.
+    pub removed: Option<&'a Removal>,
+}
+
+/// What only void events created, as far as the admission of later events asks: no query shows it,
+/// but what others wrote about it, not knowing it is void, is still admitted, and so is everything
+/// they write afterwards.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct VoidSubjects {
+    pub(crate) tasks: BTreeSet<TaskId>,
+    pub(crate) bundles: BTreeSet<BundleId>,
+    pub(crate) sessions: BTreeMap<SessionId, Session>,
+    pub(crate) agents: BTreeSet<AgentId>,
+    pub(crate) invites: BTreeMap<EventId, Invite>,
+    pub(crate) devices: BTreeMap<DeviceKey, Binding>,
+    /// Principals by the `MemberJoined` that made them members.
+    pub(crate) members: BTreeMap<PrincipalKey, BTreeSet<EventId>>,
+    pub(crate) holds: BTreeMap<EventId, HoldScope>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,6 +359,7 @@ pub(crate) struct Workforce {
     pub(crate) holds: BTreeMap<EventId, Hold>,
     /// The holds a `HoldLifted` named.
     pub(crate) lifted_holds: BTreeSet<EventId>,
+    pub(crate) void: VoidSubjects,
 }
 
 impl Workforce {
@@ -432,6 +459,9 @@ pub struct State {
     /// The events of the local log that this version refuses, and why: known, so that what
     /// follows them is admitted, but not folded.
     pub(crate) refused: BTreeMap<EventId, String>,
+    pub(crate) removals: Removals,
+    /// What was void in the workforces this one was forked from, and so is no history of it.
+    pub(crate) void_in_history: BTreeSet<EventId>,
     /// Not encoded with the state: it grows with every event, and one who only reads the state
     /// has no use for it. The snapshot of a replica holds it next to the state.
     #[serde(skip)]
@@ -442,6 +472,9 @@ pub struct State {
     /// is refused, and so are events of another workforce.
     #[serde(skip)]
     pub(crate) expected: Option<WorkforceId>,
+    /// Whether a removal changed which of the events folded before it are void.
+    #[serde(skip)]
+    pub(crate) outdated: bool,
 }
 
 impl State {
@@ -600,8 +633,13 @@ impl State {
             workforce
                 .invites
                 .values()
-                .any(|invite| invite.redeemed_by.is_empty() && invite.expires_ms > now_ms)
+                .any(|invite| self.is_open(invite, now_ms))
         })
+    }
+
+    /// Whether somebody can still join with `invite` at `now_ms`.
+    pub(crate) fn is_open(&self, invite: &Invite, now_ms: u64) -> bool {
+        invite.redeemed_by.is_empty() && invite.expires_ms > now_ms && !self.is_withdrawn(invite)
     }
 
     /// `laptop`: the name of a device's profile, or its short key while it has none.
@@ -612,7 +650,7 @@ impl State {
             .unwrap_or_else(|| device.fmt_short())
     }
 
-    /// Every bound device with what it says about itself and what is wrong with it.
+    /// Every device that was ever bound, with what it says about itself and what is wrong with it.
     pub fn devices(&self) -> impl Iterator<Item = DeviceInfo<'_>> {
         self.workforce.iter().flat_map(|workforce| {
             workforce
@@ -626,6 +664,7 @@ impl State {
                         invite.redeemed_by.len() > 1 && invite.redeemed_by.contains(device)
                     }),
                     equivocated: self.feeds.get(device).and_then(Feed::equivocated),
+                    removed: self.removal_of(*device),
                 })
         })
     }
@@ -640,7 +679,7 @@ impl State {
     /// What `event` did to `agent`: defined or removed it. `None` for any other event.
     pub fn agent_change<'a>(&self, agent: &AgentId, event: &'a Event) -> Option<AgentChange<'a>> {
         let workforce = self.workforce.as_ref()?;
-        if self.has_refused(event) {
+        if !self.counts(event) {
             return None;
         }
         let (name, change) = if let EventBody::AgentDefined(defined) = &event.content.body {
@@ -891,11 +930,6 @@ impl State {
         self.refused
             .iter()
             .map(|(id, reason)| (*id, reason.as_str()))
-    }
-
-    /// Whether `event` is one of [`State::refused_events`], so that nothing it says counts.
-    pub(crate) fn has_refused(&self, event: &Event) -> bool {
-        !self.refused.is_empty() && self.refused.contains_key(&event.id())
     }
 
     /// Events nothing else depends on yet.

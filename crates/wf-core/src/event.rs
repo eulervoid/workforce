@@ -619,6 +619,18 @@ pub struct HoldLifted {
     pub hold: EventId,
 }
 
+/// Removes a device from the workforce. What the device wrote counts only as far as it is in the
+/// causal past of this event; the rest is void (SPEC §6, Void events). Signed by the principal of
+/// the device, or by an owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceRemoved {
+    pub device: DeviceKey,
+    /// The device that writes the event. The signature covers only the workforce and this
+    /// statement, so without it any device of the signer could write an old signed removal into
+    /// an event with a smaller causal past, which would void more of what `device` wrote.
+    pub written_by: DeviceKey,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventBody {
     Genesis(Signed<Genesis>),
@@ -654,6 +666,7 @@ pub enum EventBody {
     HoldPlaced(HoldPlaced),
     HoldLifted(HoldLifted),
     DraftRead(DraftRead),
+    DeviceRemoved(Signed<DeviceRemoved>),
     /// A body from a newer peer: its tag is not known here, or its payload does not decode, as with
     /// a variant this version lacks. Stored and relayed byte for byte, ignored by the fold.
     Unknown {
@@ -698,6 +711,7 @@ mod tag {
     pub const HOLD_PLACED: u16 = 31;
     pub const HOLD_LIFTED: u16 = 32;
     pub const DRAFT_READ: u16 = 33;
+    pub const DEVICE_REMOVED: u16 = 34;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -744,6 +758,7 @@ impl EventBody {
             EventBody::HoldPlaced(_) => "HoldPlaced",
             EventBody::HoldLifted(_) => "HoldLifted",
             EventBody::DraftRead(_) => "DraftRead",
+            EventBody::DeviceRemoved(_) => "DeviceRemoved",
             EventBody::Unknown { .. } => "Unknown",
         }
     }
@@ -784,6 +799,7 @@ impl EventBody {
             | EventBody::BundleMoved(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
+            | EventBody::DeviceRemoved(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -824,6 +840,7 @@ impl EventBody {
             | EventBody::BundleMoved(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
+            | EventBody::DeviceRemoved(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -868,6 +885,7 @@ impl EventBody {
             EventBody::HoldPlaced(body) => body.serialize(serializer),
             EventBody::HoldLifted(body) => body.serialize(serializer),
             EventBody::DraftRead(body) => body.serialize(serializer),
+            EventBody::DeviceRemoved(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -907,6 +925,7 @@ impl EventBody {
             EventBody::HoldPlaced(body) => (tag::HOLD_PLACED, encoding::encode(body)?),
             EventBody::HoldLifted(body) => (tag::HOLD_LIFTED, encoding::encode(body)?),
             EventBody::DraftRead(body) => (tag::DRAFT_READ, encoding::encode(body)?),
+            EventBody::DeviceRemoved(body) => (tag::DEVICE_REMOVED, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -960,6 +979,7 @@ impl EventBody {
             tag::HOLD_PLACED => EventBody::HoldPlaced(encoding::decode(payload)?),
             tag::HOLD_LIFTED => EventBody::HoldLifted(encoding::decode(payload)?),
             tag::DRAFT_READ => EventBody::DraftRead(encoding::decode(payload)?),
+            tag::DEVICE_REMOVED => EventBody::DeviceRemoved(encoding::decode(payload)?),
             _ => return Ok(None),
         }))
     }

@@ -9,7 +9,7 @@ use crate::crdt::SetChange;
 use crate::event::{Change, CommentKind, Commented, Event, EventBody, InviteKind, SessionEnded};
 use crate::hlc::Hlc;
 use crate::id::{EventId, SessionId, TaskId};
-use crate::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner};
+use crate::identity::{Actor, DeviceKey, DeviceSigner, InviteSigner, PrincipalSigner};
 use crate::item::{Priority, TaskEntry, TaskState};
 use crate::name::{Label, Requirement};
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
@@ -44,6 +44,8 @@ struct Simulation {
     /// Principals that are not members yet, who join with member invites.
     newcomers: Vec<PrincipalSigner>,
     replicas: Vec<State>,
+    /// The events of each replica, in the order it applied them.
+    logs: Vec<Vec<Event>>,
     authored: Vec<Event>,
     clock: u64,
 }
@@ -60,6 +62,7 @@ impl Simulation {
             .collect();
         Self {
             authored: vec![fixture.genesis.clone()],
+            logs: vec![vec![fixture.genesis.clone()]; DEVICES],
             fixture,
             joiners,
             invites: Vec::new(),
@@ -104,19 +107,77 @@ impl Simulation {
         let event =
             self.fixture
                 .author_as(&self.replicas[device], device, actor, self.clock / 2, body);
-        self.replicas[device]
-            .receive(event.clone(), Trust::Stored)
-            .expect("an event authored on a valid view is valid");
+        self.receive(device, event.clone());
         let id = event.id();
         self.authored.push(event);
         Some(id)
     }
 
+    fn receive(&mut self, device: usize, event: Event) {
+        take_in(&mut self.replicas[device], &mut self.logs[device], event);
+    }
+
+    /// What is rare, and so has a stream of its own: a device is removed, or a device that joined
+    /// writes, on whichever replica it meets, so that its feed equivocates.
+    fn membership_step(&mut self, (operation, first, second, third): (u8, u8, u8, u8)) {
+        let on = usize::from(first) % DEVICES;
+        let state = &self.replicas[on];
+        let bound: Vec<DeviceKey> = state.devices().map(|info| info.device).collect();
+        let writers: Vec<&DeviceSigner> = self
+            .joiners
+            .iter()
+            .filter(|joiner| bound.contains(&joiner.key()))
+            .chain([&self.fixture.devices[on], &self.fixture.member_device])
+            .collect();
+        let writer = writers[usize::from(second) % writers.len()].clone();
+        let principals = [&self.fixture.founder, &self.fixture.member];
+        let principal = state.principal_of(&writer.key()).unwrap();
+        let signer = principals
+            .into_iter()
+            .chain(&self.newcomers)
+            .find(|signer| signer.key() == principal)
+            .unwrap()
+            .clone();
+        let target = bound[usize::from(third) % bound.len()];
+        let task = self.pick_task(on, third);
+        let body = match (operation % 4, task) {
+            (0 | 1, _) => removal(&signer, self.fixture.workforce(), writer.key(), target),
+            (2, Some(task)) => comment(task, &format!("by a joined device {third}")),
+            (2 | 3, _) => create(&format!("by a joined device {third}")),
+            (4.., _) => unreachable!("the remainder is below 4"),
+        };
+        if self.replicas[on].check_policy(&body).is_err() {
+            return;
+        }
+        let now_ms = self.next_millisecond();
+        let event = self.replicas[on]
+            .builder(writer.key(), Actor::Principal(principal), now_ms)
+            .unwrap()
+            .sign(&writer, body)
+            .unwrap();
+        self.receive_unchecked(on, event);
+    }
+
+    /// Runs `operations`, with those on the membership spread among them.
+    fn run(&mut self, operations: &[Operation], membership: &[Operation]) {
+        let spacing = operations.len() / (membership.len() + 1) + 1;
+        let mut membership = membership.iter();
+        for (index, operation) in operations.iter().enumerate() {
+            self.step(*operation);
+            if index % spacing == spacing - 1
+                && let Some(operation) = membership.next()
+            {
+                self.membership_step(*operation);
+            }
+        }
+        for operation in membership {
+            self.membership_step(*operation);
+        }
+    }
+
     /// Takes in an event that is valid whatever the policy says, as an invite or a binding.
     fn receive_unchecked(&mut self, device: usize, event: Event) {
-        self.replicas[device]
-            .receive(event.clone(), Trust::Stored)
-            .expect("an event authored on a valid view is valid");
+        self.receive(device, event.clone());
         self.authored.push(event);
     }
 
@@ -131,7 +192,7 @@ impl Simulation {
             .cloned()
             .collect();
         for event in missing {
-            self.replicas[to].receive(event, Trust::Stored).unwrap();
+            self.receive(to, event);
         }
     }
 
@@ -490,7 +551,9 @@ impl Simulation {
                     .iter()
                     .filter(|(invite, _)| self.replicas[device].contains(&invite.id()))
                     .collect();
-                if known.is_empty() || self.replicas[device].principal_of(&joiner.key()).is_some() {
+                // Nobody joins twice, not even after a join that is void.
+                let workforce = self.replicas[device].workforce.as_ref().unwrap();
+                if known.is_empty() || workforce.admitted_principal_of(&joiner.key()).is_some() {
                     return;
                 }
                 let (invite, secret) = known[usize::from(second) % known.len()];
@@ -505,7 +568,7 @@ impl Simulation {
                     InviteKind::Member { .. } => {
                         let newcomer =
                             &self.newcomers[usize::from(first / 4) % self.newcomers.len()];
-                        if replica.member(&newcomer.key()).is_some() {
+                        if workforce.admitted_role(&newcomer.key()).is_some() {
                             return;
                         }
                         self.fixture
@@ -596,12 +659,24 @@ fn shuffled<T: Clone>(items: &[T], mut seed: u64) -> Vec<T> {
     result
 }
 
+/// Receives the event as a store does: `log` gets what was applied, and the state is folded again
+/// from it when a removal asks for that.
+fn take_in(state: &mut State, log: &mut Vec<Event>, event: Event) {
+    let received = state
+        .receive(event, Trust::Stored)
+        .expect("an event authored on a valid view is valid in any order");
+    assert_eq!(received.rejected, []);
+    log.extend(received.applied);
+    if state.is_outdated() {
+        state.refold(log.iter());
+    }
+}
+
 fn fold(events: impl IntoIterator<Item = Event>) -> State {
     let mut state = State::new();
+    let mut log = Vec::new();
     for event in events {
-        state
-            .receive(event, Trust::Stored)
-            .expect("generated events are valid in any order");
+        take_in(&mut state, &mut log, event);
     }
     assert_eq!(
         state.pending_events().count(),
@@ -630,19 +705,52 @@ fn config() -> ProptestConfig {
     config
 }
 
-fn operations() -> impl Strategy<Value = Vec<(u8, u8, u8, u8)>> {
-    prop::collection::vec((any::<u8>(), any::<u8>(), any::<u8>(), any::<u8>()), 1..60)
+type Operation = (u8, u8, u8, u8);
+
+fn operations() -> impl Strategy<Value = Vec<Operation>> {
+    prop::collection::vec(any::<Operation>(), 1..60)
+}
+
+fn membership() -> impl Strategy<Value = Vec<Operation>> {
+    prop::collection::vec(any::<Operation>(), 0..12)
+}
+
+/// The events that are not in the causal past of every removal of their author, worked out from
+/// the events alone. The removals that `counting` names are left out: they count though void.
+fn written_after_removal(events: &[Event], counting: &BTreeSet<EventId>) -> BTreeSet<EventId> {
+    let by_id: BTreeMap<EventId, &Event> = events.iter().map(|event| (event.id(), event)).collect();
+    let mut unseen = BTreeSet::new();
+    for removal in counting {
+        let mut past = BTreeSet::new();
+        let mut waiting = vec![*removal];
+        while let Some(id) = waiting.pop() {
+            if past.insert(id) {
+                waiting.extend(by_id[&id].causal_parents());
+            }
+        }
+        let EventBody::DeviceRemoved(signed) = &by_id[removal].content.body else {
+            unreachable!("a removal is a `DeviceRemoved`")
+        };
+        let of_device = |event: &&Event| event.content.author == signed.statement.device;
+        let ids = events.iter().filter(of_device).map(Event::id);
+        unseen.extend(ids.filter(|id| !past.contains(id) && !counting.contains(id)));
+    }
+    unseen
+}
+
+fn void_events(state: &State) -> BTreeSet<EventId> {
+    (state.void_events())
+        .flat_map(|(_, events)| events.iter().copied())
+        .collect()
 }
 
 proptest! {
     #![proptest_config(config())]
 
     #[test]
-    fn every_permutation_folds_to_the_same_state(operations in operations(), seeds in prop::array::uniform3(any::<u64>())) {
+    fn every_permutation_folds_to_the_same_state(operations in operations(), membership in membership(), seeds in prop::array::uniform3(any::<u64>())) {
         let mut simulation = Simulation::new();
-        for operation in operations {
-            simulation.step(operation);
-        }
+        simulation.run(&operations, &membership);
         let reference = fold(causal_order(&simulation.authored));
 
         for seed in seeds {
@@ -650,13 +758,34 @@ proptest! {
             prop_assert_eq!(&permuted, &reference);
         }
 
+        // An event written after its author's removal is void, and so is one of a device that
+        // joined after the removal of whoever invited it.
+        let counting = reference.removals().iter().map(|removal| removal.stamp.id).collect();
+        let void = void_events(&reference);
+        let unseen = written_after_removal(&simulation.authored, &counting);
+        prop_assert!(unseen.is_subset(&void));
+        let removed: BTreeSet<DeviceKey> =
+            reference.removals().iter().map(|removal| removal.device).collect();
+        let of_removed = simulation.authored.iter().filter(|event| {
+            removed.contains(&event.content.author) && void.contains(&event.id())
+        });
+        for event in of_removed {
+            let joined_void = reference.principal_of(&event.content.author).is_none();
+            prop_assert!(joined_void || unseen.contains(&event.id()));
+        }
+
+        // Folding everything again changes nothing.
+        let mut refolded = reference.clone();
+        refolded.refold(&causal_order(&simulation.authored));
+        prop_assert_eq!(&refolded, &reference);
+
         // Duplicate delivery changes nothing.
         let mut doubled = shuffled(&simulation.authored, seeds[0]);
         doubled.extend(shuffled(&simulation.authored, seeds[1]));
         let mut state = State::new();
+        let mut log = Vec::new();
         for event in doubled {
-            let received = state.receive(event, Trust::Stored).unwrap();
-            prop_assert!(received.rejected.is_empty());
+            take_in(&mut state, &mut log, event);
         }
         prop_assert_eq!(&state, &reference);
         for event in &simulation.authored {
@@ -691,16 +820,68 @@ proptest! {
     }
 
     #[test]
-    fn snapshots_round_trip(operations in operations()) {
+    fn snapshots_round_trip(operations in operations(), membership in membership()) {
         let mut simulation = Simulation::new();
-        for operation in operations {
-            simulation.step(operation);
-        }
+        simulation.run(&operations, &membership);
         let state = fold(causal_order(&simulation.authored));
         let bytes = postcard::to_stdvec(&(&state, state.index())).unwrap();
         let (restored, index): (State, EventIndex) = postcard::from_bytes(&bytes).unwrap();
         prop_assert_eq!(restored.with_index(index), Some(state));
     }
+}
+
+/// Over many generated histories: devices are removed, at the same time as well, what they wrote is
+/// void, and so is what others joined to write.
+#[test]
+fn the_generator_exercises_removals() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 24) as u8
+    };
+    let (mut void, mut void_removals, mut mutual, mut joined_void, mut equivocated) =
+        (0, 0, 0, 0, 0);
+    for _ in 0..200 {
+        let mut some = |count: usize| -> Vec<Operation> {
+            (0..count)
+                .map(|_| (next(), next(), next(), next()))
+                .collect()
+        };
+        let (operations, membership) = (some(60), some(12));
+        let mut simulation = Simulation::new();
+        simulation.run(&operations, &membership);
+        let state = fold(causal_order(&simulation.authored));
+        let of_void = void_events(&state);
+        void += of_void.len();
+        void_removals += simulation
+            .authored
+            .iter()
+            .filter(|event| matches!(event.content.body, EventBody::DeviceRemoved(_)))
+            .filter(|event| of_void.contains(&event.id()))
+            .count();
+        let removals = state.removals();
+        mutual += usize::from(removals.iter().any(|one| {
+            removals
+                .iter()
+                .any(|other| one.device == other.written_by && other.device == one.written_by)
+        }));
+        joined_void += (state.void_events())
+            .filter(|(device, _)| state.principal_of(device).is_none())
+            .count();
+        equivocated += (state.equivocations())
+            .filter(|(device, _)| state.removal_of(*device).is_some())
+            .count();
+    }
+    assert!(
+        [void, void_removals, mutual, joined_void, equivocated]
+            .iter()
+            .all(|count| *count > 3),
+        "{void} void events, {void_removals} void removals, {mutual} histories with devices that \
+         removed each other, {joined_void} devices joined after a removal, {equivocated} removed \
+         devices with an equivocated feed"
+    );
 }
 
 #[test]
