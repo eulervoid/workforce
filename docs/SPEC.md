@@ -640,13 +640,10 @@ folded state is a valid base for any later event, even one arriving months late.
   lacks is removed. A peer holding the covered events refolds and compares, flagging a mismatch
   (a flag, not admission: a joiner cannot check). Any device writes checkpoints for items quiet for
   the policy's `[compaction] after`; duplicates are harmless. Equivocating feeds are never covered.
-* **Checkpoints and void events.** A checkpoint must not carry what void events said, also when the
-  removal arrives after the checkpoint was written: folding again needs the covered events, which may
-  be gone by then. To be solved here, for example by a checkpoint that keeps apart what each device
-  wrote until every device has seen beyond it, or by one that is void itself when it covers a void
-  event, with the events kept until then. Removals, joins and invites are authority bodies, so they
-  are kept, but the position in the feed that a removal had seen must stay answerable below the
-  frontier.
+* **Checkpoints and void events.** A checkpoint must not carry what void events said (Void events,
+  above), also when the removal arrives after the checkpoint was written: folding again needs the
+  covered events, which may be gone by then. Open until M6. What a removal had seen of a feed must
+  stay answerable below the frontier too.
 * **Frontier**: a version vector below which a device dropped events. It may rise when everything
   below is covered or kept: authority bodies, the newest checkpoint per item, uncovered events and
   unknown tags. A parent at or below the frontier counts as known; equivocation below it goes
