@@ -22,6 +22,9 @@ The first release, 0.1. wf runs on macOS and Linux.
   [dashboard.md](docs/guide/dashboard.md).
 - **Several machines and several members**, synced peer to peer without a server:
   [machines.md](docs/guide/machines.md).
+- **Removing a machine** that was lost, sold or replaced: `wf device remove` ends its sessions, lets
+  others take its tasks, and no machine answers it any more. Only one that held a principal key
+  still takes a fork: [machines.md](docs/guide/machines.md#removing-a-machine).
 - **Scrubbing** of keys and personal data from transcripts and from what agents write into the log:
   [machine-config.md](docs/guide/machine-config.md#keys-and-personal-data).
 

@@ -378,18 +378,49 @@ supports that.
 created a workforce while the principal key was kept in `~/.local/share/workforce/keys/principal.key`,
 move it next to the store.
 
-## Losing a machine: fork
+## Removing a machine
 
-If a machine is lost or no longer trusted, start a new workforce without it. The tasks, bundles, comments and
-history carry over; the lost device does not.
+When a machine was lost, sold or replaced, remove it from another one that has your principal key:
 
 ```sh
-wf fork --exclude vm             # a device by name or the start of its key, a member as @handle or by the start of their key
+wf device remove vm              # by its name or the start of its key, as `wf device list` shows them
+```
+
+You remove your own machines, and an owner those of any member. The command first syncs with every
+machine it reaches, says what will happen and which machines it did not reach, and asks before it
+goes on; in a script or with `--json` it does not ask. Then:
+
+* **Its sessions end**, and your other machines can take their tasks at once.
+* **No machine answers it any more**, for syncs, commits or transcripts. A machine that was not reached
+  goes on answering it until it syncs.
+* **What it wrote that had not arrived when you removed it does not count**: it is void. So turn the machine on
+  once more before you remove it, if you can. `wf status` and `wf device list` say how many of its
+  events are void, if any arrive later.
+* **It stops its agents** as soon as it tries to sync and is refused; `wf status` there says who removed it. Everything it already
+  has on its disk stays there: the code, the transcripts and the log. No command can take that back.
+
+A removal cannot be undone, and the machine cannot join again with the key it has. A machine set up
+afresh can, also under the old name.
+
+**If the machine held your principal key, removing it is not enough**: whoever has the key can add
+machines again. `wf join` never puts your key on a machine, so that is the one where you ran `wf init`,
+where you accepted a member invite, and any you copied the key to. Then [fork](#losing-a-machine-fork).
+
+## Losing a machine: fork
+
+If a lost machine held your principal key, start a new workforce with a new key. Any other machine
+you only [remove](#removing-a-machine). A fork is also how you leave out a member. The tasks, bundles, comments and
+history carry over; what you leave out does not.
+
+```sh
 wf fork --exclude laptop --new-principal   # when the lost machine held your principal key
-wf fork --exclude vm --name acme           # its name; without it, the old one and "(fork)"
+wf fork --exclude @bob           # a member as @handle or by the start of their key, a device by name or the start of its key
+wf fork --exclude @bob --name acme         # its name; without it, the old one and "(fork)"
 wf fork list                     # what this workforce was forked from, and the forks announced in it
 wf fork accept <id>              # on each remaining device: follow the fork
 ```
+
+A machine you removed before is left out of the fork without `--exclude`.
 
 Both `wf fork` and `wf fork accept` change `.workforce.toml` in the checkout to name the fork. Commit
 it, unless you keep it out of git, or other checkouts stay with the old workforce.
