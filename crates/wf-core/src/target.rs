@@ -320,6 +320,7 @@ impl State {
             | EventBody::DeviceRemoved(_)
             | EventBody::OwnerAdded(_)
             | EventBody::OwnerRemoved(_)
+            | EventBody::MemberRemoved(_)
             | EventBody::DraftRead(_)
             | EventBody::Unknown { .. } => return None,
         };

@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tracing::instrument::WithSubscriber;
-use wf_core::event::DeviceRemoved;
 use wf_core::id::{EventId, WorkforceId};
-use wf_core::identity::{DeviceKey, Signed};
+use wf_core::identity::DeviceKey;
+use wf_core::removal::SignedRemoval;
 use wf_core::state::State;
 use wf_net::{Exchange, HeadsTopic, Heard, NetError, Node, Route, SyncLog, heads_digest};
 
@@ -48,7 +48,7 @@ pub enum PeerOutcome {
     /// another version of wf.
     NoAnswer(String),
     /// It refused, as this device was removed, by what this says.
-    Removed(Signed<DeviceRemoved>),
+    Removed(SignedRemoval),
 }
 
 impl PeerSync {

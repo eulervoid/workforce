@@ -10,7 +10,7 @@ use crate::identity::{AgentId, PrincipalKey};
 use crate::item::{Item, WrittenIn};
 use crate::refs::{Mention, Token};
 use crate::session::Session;
-use crate::state::State;
+use crate::state::{Member, State};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MentionTarget {
@@ -76,15 +76,16 @@ impl State {
 
 impl State {
     /// `@ada` is a principal. Without a matching handle, a short `@coder` names an agent if
-    /// exactly one agent has that name. A handle that several members have names none of them. `@ada/coder/s4k2` names the session of that agent whose id
+    /// exactly one agent has that name. A handle that several members have names none of them, and
+    /// that of a member who was removed no one. `@ada/coder/s4k2` names the session of that agent whose id
     /// starts with `s4k2`, as item ids are resolved.
     pub fn mention(&self, mention: &Mention) -> Option<MentionTarget> {
         match mention {
             Mention::Short(name) => {
-                if self
+                let is_handle = self
                     .members()
-                    .any(|(_, member)| member.handle.as_str() == name)
-                {
+                    .any(|(_, member)| member.handle.as_str() == name);
+                if is_handle || self.names_former_member(mention) {
                     return self.member_by_handle(name).map(MentionTarget::Principal);
                 }
                 let mut agents = self.agents().filter(|(id, _)| id.name.as_str() == name);
@@ -111,6 +112,18 @@ impl State {
                     .map(MentionTarget::Session)
             }
         }
+    }
+
+    /// Whether `mention` names a member who was removed, or an agent or a session of theirs, and
+    /// no member has the handle.
+    pub(crate) fn names_former_member(&self, mention: &Mention) -> bool {
+        let handle = match mention {
+            Mention::Short(handle) => handle,
+            Mention::Agent { principal, .. } | Mention::Session { principal, .. } => principal,
+        };
+        let is_named = |member: &Member| member.handle.as_str() == handle;
+        (self.former_members()).any(|(_, member, _)| is_named(member))
+            && !self.members().any(|(_, member)| is_named(member))
     }
 
     /// The agent `@principal/agent` names.

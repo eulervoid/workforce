@@ -7,6 +7,7 @@ use crate::id::{CommentId, EventId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, DeviceKey, DeviceSigner, InviteSigner, PrincipalSigner, Signed};
 use crate::invite::JoinRefusal;
 use crate::item::{TaskEntry, TaskState};
+use crate::removal::SignedRemoval;
 use crate::session::{CommitId, EndReason, SessionRole};
 use crate::state::{Disposition, State, Trust};
 use crate::testing::*;
@@ -67,7 +68,7 @@ impl Peer {
         self.write_as(device, Actor::Principal(principal.key()), now_ms, body)
     }
 
-    fn write_as(
+    pub(super) fn write_as(
         &mut self,
         device: &DeviceSigner,
         actor: Actor,
@@ -139,12 +140,7 @@ fn only_what_the_removal_had_seen_counts_whatever_the_clock_says() {
     assert_eq!(here.void(lost.key()), sorted(&[&backdated, &later]));
     let by = here.state.removal_of(lost.key()).unwrap();
     assert_eq!(
-        (
-            by.by(),
-            by.signed.statement.written_by,
-            by.stamp.id,
-            by.stamp.hlc
-        ),
+        (by.by(), by.signed.written_by(), by.stamp.id, by.stamp.hlc),
         (
             fixture.founder.key(),
             keeper.key(),
@@ -957,12 +953,7 @@ fn the_removed_device_can_check_what_the_others_refuse_it_with() {
         unreachable!()
     };
     let there = Peer::new(&fixture);
-    let signed = |body: EventBody| {
-        let EventBody::DeviceRemoved(signed) = body else {
-            panic!("a removal, not {body:?}");
-        };
-        signed
-    };
+    let signed = |body: EventBody| SignedRemoval::of(&body).expect("a removal");
     let by = |signer: &PrincipalSigner, device: &DeviceSigner| {
         signed(removal(
             signer,
@@ -971,8 +962,9 @@ fn the_removed_device_can_check_what_the_others_refuse_it_with() {
             device.key(),
         ))
     };
-    let shows =
-        |signed: &Signed<_>, device: &DeviceSigner| there.state.shows_removal(signed, device.key());
+    let shows = |signed: &SignedRemoval, device: &DeviceSigner| {
+        there.state.shows_removal(signed, device.key())
+    };
     let of_lost = by(&fixture.founder, lost);
     assert!(shows(&of_lost, lost));
     assert!(!shows(&of_lost, keeper), "it names another device");
@@ -996,9 +988,28 @@ fn the_removed_device_can_check_what_the_others_refuse_it_with() {
         lost.key(),
     ));
     assert!(!shows(&elsewhere, lost));
-    let mut changed = of_lost;
+    let SignedRemoval::Device(mut changed) = of_lost else {
+        unreachable!("a device was removed")
+    };
     changed.statement.device = keeper.key();
+    let changed = SignedRemoval::Device(changed);
     assert!(!shows(&changed, keeper), "nobody signed this");
+
+    // An owner removes a member with all their machines; the member does not sign that.
+    let of_member = |signer: &PrincipalSigner, principal: &PrincipalSigner| {
+        let workforce = fixture.workforce();
+        signed(member_removal(
+            signer,
+            workforce,
+            keeper.key(),
+            principal.key(),
+        ))
+    };
+    let of_grace = of_member(&fixture.founder, &fixture.member);
+    assert!(shows(&of_grace, &fixture.member_device));
+    assert!(!shows(&of_grace, lost), "it is of another member");
+    let by_herself = of_member(&fixture.member, &fixture.member);
+    assert!(!shows(&by_herself, &fixture.member_device));
 }
 
 #[test]

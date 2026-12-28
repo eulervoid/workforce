@@ -33,7 +33,7 @@ pub const MAX_PENDING_BINDINGS: usize = 64;
 /// Bumped whenever the same log folds to another state than before: a body or a variant this
 /// version learned to read, a changed rule of admission or of the fold. A state folded under
 /// another version is folded again from the log.
-pub const FOLD_VERSION: u32 = 11;
+pub const FOLD_VERSION: u32 = 12;
 
 /// Whether an event's signatures still need checking. The store only holds verified events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,7 +209,7 @@ pub struct EventIndex {
     pub(crate) extended: BTreeSet<EventId>,
     /// The joins of each device in this workforce: several only when its feed equivocated.
     pub(crate) joins: BTreeMap<DeviceKey, BTreeMap<EventId, Join>>,
-    /// Every removal of a device, also one that does not count.
+    /// Every removal of a device or a member, also one that does not count.
     pub(crate) removals: BTreeMap<EventId, AppliedRemoval>,
     /// The devices the genesis seeded, with whose they are.
     pub(crate) seeded: BTreeMap<DeviceKey, PrincipalKey>,
@@ -308,7 +308,7 @@ pub struct DeviceInfo<'a> {
     pub invite_redeemed_twice: bool,
     /// The lowest `seq` at which the device's feed forked.
     pub equivocated: Option<u64>,
-    /// Who removed it and when.
+    /// Who removed it, by itself or with its member, and when.
     pub removed: Option<&'a Removal>,
 }
 
@@ -536,16 +536,27 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// The members, without those who were removed ([`State::former_members`]).
     pub fn members(&self) -> impl Iterator<Item = (&PrincipalKey, &Member)> {
         self.workforce
             .iter()
             .flat_map(|workforce| workforce.members.iter())
+            .filter(|(principal, _)| self.removal_of_member(**principal).is_none())
     }
 
     /// Looks a member up by a current key or by a key the member used in the parent workforce.
+    /// None for one who was removed.
     pub fn member(&self, principal: &PrincipalKey) -> Option<&Member> {
+        self.member_or_former(principal)
+            .filter(|(key, _)| self.removal_of_member(*key).is_none())
+            .map(|(_, member)| member)
+    }
+
+    /// As [`State::member`], also one who was removed, with their current key.
+    fn member_or_former(&self, principal: &PrincipalKey) -> Option<(PrincipalKey, &Member)> {
         let workforce = self.workforce.as_ref()?;
-        workforce.members.get(&workforce.canonical(principal))
+        let current = workforce.canonical(principal);
+        Some((current, workforce.members.get(&current)?))
     }
 
     /// What `principal` may do in the workforce. None when they are not a member.
@@ -566,7 +577,7 @@ impl State {
 
     /// Whether another member has the handle of `principal`: a member invite that leaked was
     /// redeemed by two principals who could not see each other. A mention of the handle names
-    /// neither, and the fix is a fork that leaves one out.
+    /// neither until one of them is removed.
     pub fn shares_handle(&self, principal: &PrincipalKey) -> bool {
         let Some(member) = self.member(principal) else {
             return false;
@@ -579,16 +590,22 @@ impl State {
             .any(|(other, candidate)| *other != canonical && candidate.handle == member.handle)
     }
 
-    /// `@ada`, also of a principal this fork left out, unless a member has that handle now: what
-    /// one wrote must not read as the other's. The short key of any other principal.
+    /// `@ada`, also of a member who was removed and of a principal this fork left out, unless
+    /// somebody else has that handle here: what one wrote must not read as the other's. The short
+    /// key of any other principal.
     pub fn principal_label(&self, principal: &PrincipalKey) -> String {
-        let handle = match self.member(principal) {
-            Some(member) => Some(&member.handle),
-            None => self
-                .workforce
-                .as_ref()
+        let is_of_another = |handle: &Handle, own: Option<PrincipalKey>| {
+            (self.workforce.iter())
+                .flat_map(|workforce| &workforce.members)
+                .any(|(other, member)| Some(*other) != own && member.handle == *handle)
+        };
+        let handle = match self.member_or_former(principal) {
+            Some((key, member)) => Some(&member.handle).filter(|handle| {
+                self.removal_of_member(key).is_none() || !is_of_another(handle, Some(key))
+            }),
+            None => (self.workforce.as_ref())
                 .and_then(|workforce| workforce.handles_in_history.get(principal))
-                .filter(|handle| !self.members().any(|(_, member)| member.handle == **handle)),
+                .filter(|handle| !is_of_another(handle, None)),
         };
         handle.map_or_else(|| principal.fmt_short(), |handle| format!("@{handle}"))
     }
@@ -678,10 +695,12 @@ impl State {
         })
     }
 
+    /// The agents of the members: those of one who was removed are gone with them.
     pub fn agents(&self) -> impl Iterator<Item = (&AgentId, &AgentDefinition)> {
         self.workforce
             .iter()
             .flat_map(|workforce| workforce.agents.iter())
+            .filter(|(id, _)| self.removal_of_member(id.principal).is_none())
             .filter_map(|(id, definition)| Some((id, definition.value().as_ref()?)))
     }
 
@@ -717,7 +736,11 @@ impl State {
         history
     }
 
+    /// An agent of a member, as [`State::agents`] has it.
     pub fn agent(&self, name: &AgentName, principal: PrincipalKey) -> Option<&AgentDefinition> {
+        if self.removal_of_member(principal).is_some() {
+            return None;
+        }
         let id = AgentId {
             principal,
             name: name.clone(),

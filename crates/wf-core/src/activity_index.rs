@@ -114,6 +114,7 @@ impl ActivityIndex {
             | EventBody::DeviceRemoved(_)
             | EventBody::OwnerAdded(_)
             | EventBody::OwnerRemoved(_)
+            | EventBody::MemberRemoved(_)
             | EventBody::Unknown { .. } => None,
         };
         self.entries.push(Entry { items, text });

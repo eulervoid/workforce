@@ -930,6 +930,10 @@ fn waiting_views(
                             WaitsOn::Agent(agent) => {
                                 Some(mention_view(state, &MentionTarget::Agent(agent)))
                             }
+                            WaitsOn::Owners => Some(ActorView {
+                                kind: ActorKind::Principal,
+                                label: "the owners".to_string(),
+                            }),
                             // Not in the inbox of a principal, and no one to name.
                             WaitsOn::Supervisor => None,
                         }),

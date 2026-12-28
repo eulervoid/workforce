@@ -382,6 +382,7 @@ impl State {
                 | EventBody::DeviceRemoved(_)
                 | EventBody::OwnerAdded(_)
                 | EventBody::OwnerRemoved(_)
+                | EventBody::MemberRemoved(_)
                 | EventBody::Unknown { .. } => continue,
             };
             entries.push(Entry {
@@ -484,6 +485,7 @@ impl State {
             | EventBody::DeviceRemoved(_)
             | EventBody::OwnerAdded(_)
             | EventBody::OwnerRemoved(_)
+            | EventBody::MemberRemoved(_)
             | EventBody::Unknown { .. } => false,
         }
     }
@@ -531,6 +533,7 @@ impl State {
             | EventBody::DeviceRemoved(_)
             | EventBody::OwnerAdded(_)
             | EventBody::OwnerRemoved(_)
+            | EventBody::MemberRemoved(_)
             | EventBody::Unknown { .. } => None,
         }
     }

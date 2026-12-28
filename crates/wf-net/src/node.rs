@@ -14,11 +14,10 @@ use iroh::endpoint::{
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr};
 use serde::{Deserialize, Serialize};
-use wf_core::event::DeviceRemoved;
 use wf_core::id::{SessionId, TaskId, WorkforceId};
-use wf_core::identity::{DeviceKey, DeviceSigner, KeyError, Signed};
+use wf_core::identity::{DeviceKey, DeviceSigner, KeyError};
 use wf_core::invite::{InviteCode, JoinRefusal};
-use wf_core::removal::Standing;
+use wf_core::removal::{SignedRemoval, Standing};
 use wf_core::session::CommentSnapshot;
 
 use crate::admission::{Refusal, admit};
@@ -66,7 +65,7 @@ pub enum NetError {
     #[error("{peer} says that this device was removed from the workforce")]
     Removed {
         peer: String,
-        removal: Box<Signed<DeviceRemoved>>,
+        removal: Box<SignedRemoval>,
     },
     #[error("the key of the device is not valid, so it cannot be dialed")]
     InvalidDevice(#[source] KeyError),

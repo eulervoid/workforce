@@ -421,7 +421,10 @@ impl State {
         let mut waiting = Vec::new();
         for comment in item.item().comments().values() {
             if comment.kind != CommentKind::Blocker
-                || !matches!(self.waits_on(comment), WaitsOn::Principal(_))
+                || !matches!(
+                    self.waits_on(comment),
+                    WaitsOn::Principal(_) | WaitsOn::Owners
+                )
             {
                 continue;
             }

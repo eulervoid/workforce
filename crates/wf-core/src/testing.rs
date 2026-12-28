@@ -9,9 +9,9 @@ use crate::event::{
     AgentDefined, BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, CommentKind,
     Commented, DeviceBound, DeviceProfile, DeviceRemoved, DraftRead, Event, EventBody,
     EventBuilder, ForkAnnounced, ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated,
-    InviteKind, ItemRef, MemberAccepted, MemberJoined, MentionsRead, OwnerAdded, OwnerRemoved,
-    PolicySet, SessionEnded, SessionStarted, SessionUsage, TaskCreated, TaskEdited, TaskLinked,
-    TaskMoved, WorkforceRenamed,
+    InviteKind, ItemRef, MemberAccepted, MemberJoined, MemberRemoved, MentionsRead, OwnerAdded,
+    OwnerRemoved, PolicySet, SessionEnded, SessionStarted, SessionUsage, TaskCreated, TaskEdited,
+    TaskLinked, TaskMoved, WorkforceRenamed,
 };
 use crate::hlc::Hlc;
 use crate::hold::HoldScope;
@@ -407,6 +407,20 @@ pub fn removal(
 ) -> EventBody {
     let statement = DeviceRemoved { device, written_by };
     EventBody::DeviceRemoved(Signed::sign(signer, Some(workforce), statement).unwrap())
+}
+
+/// The removal of the member `principal`, signed by `signer` for an event that `written_by` writes.
+pub fn member_removal(
+    signer: &PrincipalSigner,
+    workforce: WorkforceId,
+    written_by: DeviceKey,
+    principal: PrincipalKey,
+) -> EventBody {
+    let statement = MemberRemoved {
+        principal,
+        written_by,
+    };
+    EventBody::MemberRemoved(Signed::sign(signer, Some(workforce), statement).unwrap())
 }
 
 /// The addition of `principal` as an owner, signed by `signer` for the event that `device` writes
@@ -1368,6 +1382,9 @@ pub fn golden_state() -> State {
     let body = owner_removed(&state, founders, &fork_founder, 8_011, new_member.key());
     act(&mut state, 0, 8_011, body);
     state.receive(void_rename, Trust::Untrusted).unwrap();
+    // Later they are removed altogether.
+    let removed = member_removal(&fork_founder, child_workforce, founders, new_member.key());
+    act(&mut state, 0, 8_013, removed);
     state
 }
 
@@ -1458,7 +1475,8 @@ mod tests {
         assert!(!workforce.sessions_by_item.is_empty());
         assert!(!workforce.lifted_holds.is_empty());
         assert!(state.refused_events().next().is_some());
-        assert!(!state.removals().is_empty());
+        assert!(state.removals().len() > 1);
+        assert!(state.former_members().next().is_some());
         assert!(state.void_events().count() > 1);
         assert_ne!(state.name(), Some("Void name"));
         assert!(

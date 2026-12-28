@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::event::{Event, EventBody};
 use crate::id::EventId;
 use crate::identity::PrincipalKey;
+use crate::removal::{Removed, SignedRemoval};
 use crate::state::EventIndex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,8 +34,9 @@ struct OwnerChange {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct OwnerAct {
     by: PrincipalKey,
-    /// Whose device it removes. Empty when it removes none.
-    removes_device_of: BTreeSet<PrincipalKey>,
+    /// The member it removes, or whose device it removes: several only for a device whose key was
+    /// bound twice. Empty when it removes nothing.
+    removes_from: BTreeSet<PrincipalKey>,
     /// The owner changes in its causal past.
     had_seen: BTreeSet<EventId>,
 }
@@ -74,27 +76,30 @@ impl EventIndex {
     }
 
     fn take_in_owner_act(&mut self, body: &EventBody, id: EventId) {
-        let (by, removed_device) = match (body.signed_as_owner(), body) {
-            (Some(statement), _) => (statement.signer, None),
-            (None, EventBody::DeviceRemoved(signed)) => {
-                (signed.signer, Some(signed.statement.device))
-            }
-            (None, _) => return,
+        let removal = SignedRemoval::of(body);
+        let signer = (body.signed_as_owner().map(|statement| statement.signer))
+            .or(removal.as_ref().map(SignedRemoval::by));
+        let Some(by) = signer else {
+            return;
         };
         if self.owners.founder == Some(by) {
             return;
         }
         let past = self.causal_past(id);
-        let removes_device_of = removed_device.map_or_else(BTreeSet::new, |device| {
-            self.principals_of(device, |join| past.contains(&join))
-        });
+        let removes_from = match removal.map(|removal| removal.removes()) {
+            Some(Removed::Device(device)) => {
+                self.principals_of(device, |join| past.contains(&join))
+            }
+            Some(Removed::Member(principal)) => [principal].into(),
+            None => BTreeSet::new(),
+        };
         // Their own device a member removes as a member.
-        if removes_device_of.contains(&by) {
+        if removes_from.contains(&by) {
             return;
         }
         let act = OwnerAct {
             by,
-            removes_device_of,
+            removes_from,
             had_seen: (self.owners.changes.keys())
                 .filter(|seen| past.contains(seen))
                 .copied()
@@ -158,7 +163,7 @@ impl OwnerIndex {
 
     /// Whether `id` is an act that needed the role of an owner and was written without it: before
     /// it was given, or after it was taken back by a removal that had not seen the act. So is the
-    /// removal of a device of who was an owner as far as the act had seen.
+    /// removal of who was an owner as far as the act had seen, or of a device of theirs.
     pub(crate) fn is_out_of_role(&self, counting: &BTreeSet<EventId>, id: EventId) -> bool {
         let Some(act) = self.acts.get(&id) else {
             return false;
@@ -167,7 +172,7 @@ impl OwnerIndex {
         let wrote_as_owner = self.holds_role(counting, act.by, had_seen, |_, removal| {
             !removal.had_seen.contains(&id)
         });
-        let of_an_owner = act.removes_device_of.iter().any(|principal| {
+        let of_an_owner = act.removes_from.iter().any(|principal| {
             self.holds_role(counting, *principal, had_seen, |removal, _| {
                 had_seen(removal)
             })

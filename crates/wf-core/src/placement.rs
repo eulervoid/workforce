@@ -189,7 +189,7 @@ impl State {
                     .into_iter()
                     .filter(|blocker| match blocker.waits_on {
                         WaitsOn::Supervisor | WaitsOn::Agent(_) => true,
-                        WaitsOn::Principal(_) => false,
+                        WaitsOn::Principal(_) | WaitsOn::Owners => false,
                     })
                     .filter_map(|blocker| live.item().comments().get(&blocker.comment))
                     .min_by_key(|comment| comment.at)

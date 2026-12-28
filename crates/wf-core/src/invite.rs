@@ -52,7 +52,7 @@ pub enum JoinRefusal {
     #[error("this device could not read its log")]
     Unreadable,
     #[error(
-        "the invite was withdrawn: the device that made it was removed, or who made it is no longer an owner"
+        "the invite was withdrawn: the device or the member that made it was removed, or who made it is no longer an owner"
     )]
     Withdrawn,
     #[error("this device was removed from the workforce, which it cannot join again")]

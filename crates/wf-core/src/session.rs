@@ -330,8 +330,8 @@ pub enum EndReason {
     LeaseExpired,
     /// An earlier claim on the same thing arrived. Not a failure of the attempt.
     Outclaimed,
-    /// Its device was removed. No event says so: the fold ends the session by the removal
-    /// itself. Not a failure of the attempt.
+    /// Its device was removed, by itself or with its member. No event says so: the fold ends the
+    /// session by the removal itself. Not a failure of the attempt.
     DeviceRemoved,
 }
 
