@@ -91,11 +91,12 @@ pub(crate) fn find_snapshot(transcript: &str, at: CommentSnapshot) -> Option<Rec
     let mut entries = transcript
         .lines()
         .filter_map(|line| serde_json::from_str::<TranscriptEntry>(line).ok());
+    let mut turns = Turns::default();
     let at_comment = entries.by_ref().find_map(|entry| {
+        turns.prompts.accepted(&entry);
         let snapshot = recorded(&entry)?;
         (entry.message["comment"] == comment.as_str()).then_some(snapshot)
     })?;
-    let mut turns = Turns::default();
     match at {
         CommentSnapshot::Taken { .. } => Some(at_comment),
         CommentSnapshot::Parked { .. } => Some(
@@ -142,9 +143,11 @@ fn recorded(entry: &TranscriptEntry) -> Option<RecordedSnapshot> {
 }
 
 /// Finds where the next turn begins in a transcript read from within a turn. In v2 a prompt may
-/// also come while the turn runs, and begins none.
+/// also come while the turn runs, and begins none, unless the agent takes it in only after the
+/// turn.
 #[derive(Default)]
 struct Turns {
+    prompts: UnansweredPrompts,
     /// The agent answered the prompt of the turn (v1), or a new agent process began.
     ended: bool,
     /// The sessions that went idle (v2), which may be a subagent's.
@@ -156,6 +159,11 @@ impl Turns {
     fn begins(&mut self, entry: &TranscriptEntry) -> bool {
         let message = &entry.message;
         let session = &message["params"]["sessionId"];
+        if let Some(prompted) = self.prompts.accepted(entry)
+            && self.idle.contains(&prompted)
+        {
+            return true;
+        }
         match entry.direction {
             Direction::ToAgent if message["method"] == "session/prompt" => {
                 return self.ended || self.idle.contains(session);
@@ -168,6 +176,37 @@ impl Turns {
             Direction::AgentLog | Direction::Wf => {}
         }
         false
+    }
+}
+
+/// The prompts the agent did not answer yet: the id of each request, and the session it prompts.
+#[derive(Default)]
+struct UnansweredPrompts(Vec<(serde_json::Value, serde_json::Value)>);
+
+impl UnansweredPrompts {
+    /// Follows the transcript by `entry`: the session of the prompt that the agent accepts with it,
+    /// if it does.
+    fn accepted(&mut self, entry: &TranscriptEntry) -> Option<serde_json::Value> {
+        let message = &entry.message;
+        match entry.direction {
+            Direction::ToAgent if message["method"] == "session/prompt" => {
+                let session = message["params"]["sessionId"].clone();
+                self.0.push((message["id"].clone(), session));
+                None
+            }
+            // A new agent process answers nothing the one before was asked.
+            Direction::ToAgent if message["method"] == "initialize" => {
+                self.0.clear();
+                None
+            }
+            // A request of the agent's own has an id too, which may be the same.
+            Direction::FromAgent if message["method"].is_null() => {
+                let answered = self.0.iter().position(|(id, _)| *id == message["id"])?;
+                let (_, session) = self.0.remove(answered);
+                message["error"].is_null().then_some(session)
+            }
+            Direction::ToAgent | Direction::FromAgent | Direction::AgentLog | Direction::Wf => None,
+        }
     }
 }
 
@@ -494,5 +533,46 @@ mod tests {
             blocker: comment(1),
         };
         assert_eq!(find_snapshot(&lines, parked), found(3));
+    }
+
+    #[test]
+    fn a_prompt_taken_in_after_the_turn_of_a_blocker_ends_the_search_for_its_snapshot() {
+        let session = SessionId::from(EventId::of(b"session"));
+        let prompt = to_agent(
+            serde_json::json!({"id": 5, "method": "session/prompt", "params": {"sessionId": "s"}}),
+        );
+        let blocker = snapshot_at(SnapshotPoint::Comment(comment(1)), 1);
+        let idle = from_agent(serde_json::json!({"method": "session/update", "params": {
+            "sessionId": "s",
+            "update": {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"},
+        }}));
+        let accepted = from_agent(serde_json::json!({"id": 5, "result": {"messageId": "m"}}));
+        let refused = from_agent(serde_json::json!({"id": 5, "error": {"code": -32800}}));
+        let parked = CommentSnapshot::Parked {
+            session,
+            blocker: comment(1),
+        };
+        let found_with = |sent: [&TranscriptEntry; 2], answer: &TranscriptEntry| {
+            let lines = transcript(&[
+                sent[0].clone(),
+                sent[1].clone(),
+                idle.clone(),
+                snapshot_at(SnapshotPoint::TurnEnd, 2),
+                answer.clone(),
+                snapshot_at(SnapshotPoint::Block, 3),
+            ]);
+            find_snapshot(&lines, parked)
+        };
+        assert_eq!(found_with([&blocker, &prompt], &accepted), found(2));
+        assert_eq!(
+            found_with([&prompt, &blocker], &accepted),
+            found(2),
+            "sent before the blocker"
+        );
+        assert_eq!(
+            found_with([&blocker, &prompt], &refused),
+            found(3),
+            "one the agent refuses begins no turn"
+        );
     }
 }

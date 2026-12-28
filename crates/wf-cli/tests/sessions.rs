@@ -6207,6 +6207,58 @@ async fn the_diff_of_a_working_item_follows_the_commits_the_daemon_copies_and_ha
     assert!(diff.get("uncommitted").is_none(), "{diff}");
 }
 
+/// The id of the first comment in the log that says `text`.
+fn comment_id(world: &World, text: &str) -> Option<String> {
+    logged_events(world).iter().find_map(|event| {
+        let EventBody::Commented(comment) = &event.content.body else {
+            return None;
+        };
+        (comment.text == text)
+            .then(|| wf_core::id::HashId::to_base32(&wf_core::id::CommentId::from(event.id())))
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_the_agent_takes_in_after_its_turn_shows_the_work_the_session_parked_on() {
+    let script = "\
+hold
+sh echo asked > notes.md
+wf comment {item} \"which crate?\" --block
+await-prompt
+turn
+sh echo answered > notes.md
+wf comment {item} \"went on\"
+hang
+";
+    let world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Drafts notes"]);
+    start_session(&world, &item);
+    world
+        .wait("the blocker", |world| {
+            world.sessions()[0]["status"] == "parked"
+        })
+        .await;
+    world.wf.run(&[
+        "comment",
+        short(&item),
+        "Use humantime",
+        "--resolve-blockers",
+    ]);
+    world
+        .wait("the work after the answer", |world| {
+            world.wf.json(&["task", "diff", short(&item)])["uncommitted"]
+                .as_str()
+                .is_some_and(|uncommitted| uncommitted.contains("+answered"))
+        })
+        .await;
+    let answer = comment_id(&world, "Use humantime").unwrap();
+    let diff = world
+        .wf
+        .json(&["task", "diff", "--at", short(&answer), short(&item)]);
+    let uncommitted = diff["uncommitted"].as_str().unwrap();
+    assert!(uncommitted.contains("+asked"), "{diff}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_diff_of_a_working_item_has_its_latest_snapshot_and_a_comment_shows_the_work_at_it() {
     let script = "\
@@ -6232,15 +6284,7 @@ hang
         "Use humantime",
         "--resolve-blockers",
     ]);
-    let comment = |text: &str| {
-        logged_events(&world).iter().find_map(|event| {
-            let EventBody::Commented(comment) = &event.content.body else {
-                return None;
-            };
-            (comment.text == text)
-                .then(|| wf_core::id::HashId::to_base32(&wf_core::id::CommentId::from(event.id())))
-        })
-    };
+    let comment = |text: &str| comment_id(&world, text);
     // The snapshot at a comment is recorded once the comment is in the log.
     world
         .wait("the snapshot at the comment after the park", |world| {
