@@ -9,6 +9,7 @@ mod hold;
 mod inbox;
 mod init;
 mod log;
+mod owner;
 mod policy;
 mod rename;
 mod review;
@@ -60,6 +61,7 @@ use hold::{hold, resume};
 use inbox::{inbox, inbox_read};
 use init::init;
 use log::log;
+use owner::owner;
 use policy::policy;
 use rename::rename;
 use task::task;
@@ -287,6 +289,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
             }
         }
         Command::Export => crate::export::export(&open(json, movable, data, cwd)?),
+        Command::Owner(command) => owner(json, &command, &mut open(json, movable, data, cwd)?),
         Command::Device(command) => {
             crate::devices::device(json, command, &mut open(json, movable, data, cwd)?)
         }

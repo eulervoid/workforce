@@ -107,7 +107,7 @@ const COMMAND_GROUPS: &[&[&str]] = &[
         "hold",
         "resume",
     ],
-    &["daemon", "sync", "invite", "join", "device"],
+    &["daemon", "sync", "invite", "join", "owner", "device"],
 ];
 
 /// The command line, with the commands of `wf --help` in groups.
@@ -285,6 +285,12 @@ pub enum Command {
     Invite(InviteCommand),
     /// Bind this machine to a workforce with an invite code.
     Join(JoinArgs),
+    /// Make a member an owner, or take the role back. Only the founder can.
+    ///
+    /// An owner sets the policy, renames the workforce and invites members, as the founder does. Only
+    /// the founder adds and removes owners.
+    #[command(subcommand)]
+    Owner(OwnerCommand),
     /// List and describe the machines bound to the workforce.
     #[command(subcommand)]
     Device(DeviceCommand),
@@ -719,6 +725,23 @@ pub enum InviteCommand {
     /// Only an owner invites a member. Needs your principal key. Members trust each other: a new
     /// one can read all code, every transcript and work not committed yet.
     Member(InviteMemberArgs),
+}
+
+#[derive(Subcommand)]
+pub enum OwnerCommand {
+    /// Make a member an owner. Needs the founder's principal key.
+    Add {
+        /// The member, such as `@bob`.
+        member: String,
+    },
+    /// Take the role of an owner back; they stay a member. Needs the founder's principal key.
+    ///
+    /// What they wrote as an owner and this machine has not seen yet does not count: policies,
+    /// renames and member invites. Run `wf sync` first to keep it.
+    Remove {
+        /// The owner, such as `@bob`.
+        member: String,
+    },
 }
 
 #[derive(Args)]

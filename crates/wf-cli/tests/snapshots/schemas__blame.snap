@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&view)"
 ---
 {
-  "schema": 18,
+  "schema": 19,
   "data": {
     "file": "src/sync.rs",
     "line": 42,

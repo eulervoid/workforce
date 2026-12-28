@@ -219,6 +219,7 @@ pub(super) fn snapshot() -> Snapshot {
         }],
         awaiting_commits: Vec::new(),
         devices: Vec::new(),
+        members: Vec::new(),
         checkout_targets: Vec::new(),
         in_view: None,
         items: Vec::new(),
