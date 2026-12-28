@@ -15,6 +15,7 @@ mod items;
 mod lifecycle;
 mod members;
 mod placement;
+mod removals;
 mod review;
 mod search;
 mod sessions;

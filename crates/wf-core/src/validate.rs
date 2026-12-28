@@ -12,9 +12,9 @@ use serde::Serialize;
 
 use crate::body::{Body, BodyError, StepId};
 use crate::event::{
-    AgentDefined, BundleChange, Change, CheckStage, CommentKind, EVENT_VERSION, Event, EventBody,
-    Genesis, InviteKind, MAX_EVENT_LEN, MemberAccepted, TaskCreated, TaskEdited, TaskLinked,
-    TaskMoved,
+    AgentDefined, BundleChange, Change, CheckStage, CommentKind, DeviceRemoved, EVENT_VERSION,
+    Event, EventBody, Genesis, InviteKind, MAX_EVENT_LEN, MemberAccepted, TaskCreated, TaskEdited,
+    TaskLinked, TaskMoved,
 };
 use crate::hlc::HLC_TOLERANCE_MS;
 use crate::hold::HoldScope;
@@ -113,6 +113,12 @@ pub enum Invalid {
     NotOwner(PrincipalKey),
     #[error("the {0} was signed for another event: its hlc is not the hlc of the event")]
     SignedForAnotherEvent(&'static str),
+    #[error("the removal was signed for another device to write")]
+    SignedForAnotherDevice,
+    #[error("a device cannot remove itself")]
+    RemovesItself,
+    #[error("device {0} is of another member, whose devices only an owner removes")]
+    RemovesDeviceOfAnotherMember(DeviceKey),
     #[error("session {0} is of another principal")]
     SessionOfAnotherPrincipal(SessionId),
     #[error("the workforce needs a name")]
@@ -347,6 +353,14 @@ pub enum PolicyViolation {
     MemberInviteByNonOwner,
     #[error("@{0} is taken: a member or an open member invite has it")]
     HandleTaken(Handle),
+    #[error("a device cannot remove itself; remove it from another one")]
+    RemovesItself,
+    #[error("there is no device {}", .0.fmt_short())]
+    UnknownDevice(DeviceKey),
+    #[error("device {} is of another member, whose devices only an owner removes", .0.fmt_short())]
+    RemovesDeviceOfAnotherMember(DeviceKey),
+    #[error("device {} is removed already", .0.fmt_short())]
+    AlreadyRemoved(DeviceKey),
 }
 
 impl PolicyViolation {
@@ -427,7 +441,11 @@ impl PolicyViolation {
             | Self::NotResolvable(_)
             | Self::AlreadyResolved(_)
             | Self::MemberInviteByNonOwner
-            | Self::HandleTaken(_) => None,
+            | Self::HandleTaken(_)
+            | Self::RemovesItself
+            | Self::UnknownDevice(_)
+            | Self::RemovesDeviceOfAnotherMember(_)
+            | Self::AlreadyRemoved(_) => None,
         }
     }
 }
@@ -725,6 +743,7 @@ impl State {
             | EventBody::DraftRead(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
+            | EventBody::DeviceRemoved(_)
             | EventBody::Unknown { .. } => self.check_author(event)?,
         }
         self.check_body(event, trust)?;
@@ -762,8 +781,9 @@ impl State {
                 Err(Invalid::BindingNotFirst)
             };
         }
-        let principal = self
-            .principal_of(&content.author)
+        let workforce = self.workforce.as_ref().expect("checked by the caller");
+        let principal = workforce
+            .admitted_principal_of(&content.author)
             .ok_or(Invalid::UnknownDevice(content.author))?;
         if content.actor.principal() != principal {
             return Err(Invalid::ActorMismatch);
@@ -809,18 +829,18 @@ impl State {
 
     fn check_author(&self, event: &Event) -> Result<(), Invalid> {
         let content = &event.content;
-        let principal = self
-            .principal_of(&content.author)
+        let workforce = self.workforce.as_ref().expect("checked by the caller");
+        let principal = workforce
+            .admitted_principal_of(&content.author)
             .ok_or(Invalid::UnknownDevice(content.author))?;
         if content.actor.principal() != principal {
             return Err(Invalid::ActorMismatch);
         }
         if let Actor::Agent { agent, session } = &content.actor {
-            let workforce = self.workforce.as_ref().expect("checked by the caller");
-            if !workforce.agents.contains_key(agent) {
+            if !workforce.admits_agent(agent) {
                 return Err(Invalid::UnknownAgent);
             }
-            match workforce.sessions.get(session) {
+            match workforce.admitted_session(session) {
                 Some(folded) if folded.agent() == agent && folded.device() == content.author => {}
                 Some(_) => return Err(Invalid::SessionMismatch(*session)),
                 None => return Err(Invalid::UnknownSession(*session)),
@@ -901,8 +921,7 @@ impl State {
             return Err(Invalid::InviteNotInParents);
         }
         let known = workforce
-            .invites
-            .get(&invite)
+            .admitted_invite(&invite)
             .ok_or(Invalid::UnknownInvite(invite))?;
         known
             .key
@@ -916,30 +935,26 @@ impl State {
     /// what else has arrived.
     fn is_member_before(&self, event: &Event, principal: PrincipalKey) -> bool {
         let workforce = self.workforce.as_ref().expect("checked by the caller");
-        match workforce
-            .members
-            .get(&workforce.canonical(&principal))
-            .map(|member| &member.joined)
-        {
-            None => false,
-            Some(Joined::Genesis) => true,
-            Some(Joined::Invite(joins)) => joins
-                .keys()
-                .any(|stamp| self.in_causal_past(event, stamp.id)),
-        }
+        let principal = workforce.canonical(&principal);
+        let seeded = (workforce.members.get(&principal))
+            .is_some_and(|member| member.joined == Joined::Genesis);
+        seeded
+            || workforce
+                .admitted_joins(&principal)
+                .any(|join| self.in_causal_past(event, join))
     }
 
     fn check_body(&self, event: &Event, trust: Trust) -> Result<(), Invalid> {
         let workforce = self.workforce.as_ref().expect("checked by the caller");
         let known_task = |task: &TaskId| {
-            if workforce.tasks.contains_key(task) {
+            if workforce.admits_task(task) {
                 Ok(())
             } else {
                 Err(Invalid::UnknownTask(*task))
             }
         };
         let known_bundle = |bundle: &BundleId| {
-            if workforce.bundles.contains_key(bundle) {
+            if workforce.admits_bundle(bundle) {
                 Ok(())
             } else {
                 Err(Invalid::UnknownBundle(*bundle))
@@ -953,8 +968,11 @@ impl State {
                 Err(Invalid::BundleOutsideCausalPast(*bundle))
             }
         };
+        let is_bundle =
+            |item: &ItemId| workforce.admits_bundle(&BundleId::from_bytes(*item.as_bytes()));
         let known_item = |item: &ItemId| {
-            if self.item(*item).is_some() {
+            let as_task = TaskId::from_bytes(*item.as_bytes());
+            if workforce.admits_task(&as_task) || is_bundle(item) {
                 Ok(())
             } else {
                 Err(Invalid::UnknownItem(*item))
@@ -991,6 +1009,7 @@ impl State {
             EventBody::ForkAnnounced(signed) => {
                 self.check_signed_by_actor(signed, event, trust, Role::Owner)
             }
+            EventBody::DeviceRemoved(signed) => self.check_removal(signed, event, trust),
             EventBody::AgentDefined(AgentDefined { .. })
             | EventBody::AgentRemoved(_)
             | EventBody::DeviceBound(_)
@@ -1025,22 +1044,21 @@ impl State {
                     principal: workforce.canonical(&event.content.actor.principal()),
                     name: started.agent.clone(),
                 };
-                if !workforce.agents.contains_key(&agent) {
+                if !workforce.admits_agent(&agent) {
                     return Err(Invalid::UnknownAgent);
                 }
                 known_task(&started.task)
             }
             EventBody::SessionEnded(ended) => {
                 let session = workforce
-                    .sessions
-                    .get(&ended.session)
+                    .admitted_session(&ended.session)
                     .ok_or(Invalid::UnknownSession(ended.session))?;
                 let elsewhere = session.device() != event.content.author;
                 // A takeover after the lease of the session's device ran out (section 9).
                 let takes_over = matches!(event.content.actor, Actor::Daemon(_))
                     && ended.reason == EndReason::LeaseExpired
-                    && self.principal_of(&session.device())
-                        == self.principal_of(&event.content.author);
+                    && workforce.admitted_principal_of(&session.device())
+                        == workforce.admitted_principal_of(&event.content.author);
                 if elsewhere && !takes_over {
                     Err(Invalid::EndsSessionOfAnotherDevice(ended.session))
                 } else if ended.head.is_some() && (session.role() != SessionRole::Work || elsewhere)
@@ -1053,8 +1071,7 @@ impl State {
             EventBody::SessionUsage(crate::event::SessionUsage { session, .. })
             | EventBody::SessionTime(crate::event::SessionTime { session, .. }) => {
                 let folded = workforce
-                    .sessions
-                    .get(session)
+                    .admitted_session(session)
                     .ok_or(Invalid::UnknownSession(*session))?;
                 if folded.agent().principal == workforce.canonical(&event.content.actor.principal())
                 {
@@ -1073,8 +1090,7 @@ impl State {
                 match run.stage {
                     CheckStage::Submission { session } => {
                         let submitted = workforce
-                            .sessions
-                            .get(&session)
+                            .admitted_session(&session)
                             .ok_or(Invalid::UnknownSession(session))?;
                         if submitted.task() == run.task {
                             Ok(())
@@ -1112,13 +1128,13 @@ impl State {
                     && comment.step.is_none()
                     && comment.lines.is_none()
                     && comment.head.is_none();
-                if self.bundle_id(comment.item).is_some() && !plain {
+                if is_bundle(&comment.item) && !plain {
                     return Err(Invalid::BundleCommentNotPlain);
                 }
                 if comment.head.is_some() {
                     let of_its_work_session = match &event.content.actor {
                         Actor::Agent { session, .. } => {
-                            workforce.sessions.get(session).is_some_and(|session| {
+                            workforce.admitted_session(session).is_some_and(|session| {
                                 session.role() == SessionRole::Work
                                     && session.task() == comment.item
                                     && session.device() == event.content.author
@@ -1160,12 +1176,11 @@ impl State {
             }
             EventBody::HoldPlaced(placed) => self.check_hold_scope(event, placed.scope),
             EventBody::HoldLifted(lifted) => {
-                let hold = workforce
-                    .holds
-                    .get(&lifted.hold)
+                let scope = workforce
+                    .admitted_hold(&lifted.hold)
                     .filter(|_| self.in_causal_past(event, lifted.hold))
                     .ok_or(Invalid::UnknownHold(lifted.hold))?;
-                self.check_hold_scope(event, hold.scope)
+                self.check_hold_scope(event, scope)
             }
             EventBody::TaskLinked(TaskLinked {
                 task: item,
@@ -1191,8 +1206,8 @@ impl State {
             HoldScope::Workforce => Ok(()),
             HoldScope::Device(device) => {
                 let workforce = self.workforce.as_ref().expect("checked by the caller");
-                let principal = self
-                    .principal_of(&device)
+                let principal = workforce
+                    .admitted_principal_of(&device)
                     .ok_or(Invalid::UnknownDevice(device))?;
                 if principal == workforce.canonical(&event.content.actor.principal()) {
                     Ok(())
@@ -1200,6 +1215,42 @@ impl State {
                     Err(Invalid::HoldOnAnotherPrincipalsDevice(device))
                 }
             }
+        }
+    }
+
+    /// A member removes their own devices, an owner those of any member; never the device that
+    /// writes the removal. Whose a device is follows from its bindings in the causal past of the
+    /// event: another that arrives does not change it.
+    fn check_removal(
+        &self,
+        signed: &Signed<DeviceRemoved>,
+        event: &Event,
+        trust: Trust,
+    ) -> Result<(), Invalid> {
+        self.check_signed_by_actor(signed, event, trust, Role::Member)?;
+        let DeviceRemoved { device, written_by } = signed.statement;
+        if written_by != event.content.author {
+            return Err(Invalid::SignedForAnotherDevice);
+        }
+        if device == written_by {
+            return Err(Invalid::RemovesItself);
+        }
+        let workforce = self.workforce.as_ref().expect("checked by the caller");
+        let seeded = (workforce.devices.get(&device))
+            .filter(|binding| WorkforceId::from(binding.stamp.id) == workforce.id)
+            .map(|binding| binding.principal);
+        let joined = (self.index.joins.get(&device).into_iter().flatten())
+            .filter(|(join, _)| self.in_causal_past(event, **join))
+            .map(|(_, joined)| joined.principal);
+        let principals: Vec<PrincipalKey> = seeded.into_iter().chain(joined).collect();
+        if principals.is_empty() {
+            return Err(Invalid::UnknownDevice(device));
+        }
+        let by_owner = workforce.admitted_role(&signed.signer) == Some(Role::Owner);
+        if by_owner || principals.contains(&signed.signer) {
+            Ok(())
+        } else {
+            Err(Invalid::RemovesDeviceOfAnotherMember(device))
         }
     }
 
@@ -1213,12 +1264,11 @@ impl State {
         role: Role,
     ) -> Result<(), Invalid> {
         let workforce = self.workforce.as_ref().expect("checked by the caller");
-        let member = workforce
-            .members
-            .get(&signed.signer)
+        let role_of_signer = workforce
+            .admitted_role(&signed.signer)
             .ok_or(Invalid::NotAMember(signed.signer))?;
         // `Owner` sorts before `Member`.
-        if member.role > role {
+        if role_of_signer > role {
             return Err(Invalid::NotOwner(signed.signer));
         }
         if signed.signer != event.content.actor.principal() {
@@ -1394,6 +1444,7 @@ impl State {
                 | EventBody::DraftRead(_)
                 | EventBody::HoldPlaced(_)
                 | EventBody::HoldLifted(_)
+                | EventBody::DeviceRemoved(_)
                 | EventBody::Unknown { .. } => Ok(()),
             };
         };
@@ -1442,6 +1493,7 @@ impl State {
             | EventBody::DraftRead(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
+            | EventBody::DeviceRemoved(_)
             | EventBody::BundleMoved(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
             EventBody::BundleCreated(created) => match created.state {
                 BundleState::Draft => Ok(()),
@@ -1540,8 +1592,7 @@ impl State {
             .values()
             .any(|member| member.handle == *handle);
         let of_an_open_invite = workforce.invites.values().any(|invite| {
-            invite.redeemed_by.is_empty()
-                && invite.expires_ms > now_ms
+            self.is_open(invite, now_ms)
                 && matches!(&invite.kind, InviteKind::Member { handle: other } if other == handle)
         });
         if of_a_member || of_an_open_invite {
@@ -1636,6 +1687,26 @@ impl State {
         Ok(())
     }
 
+    /// What admission asks of a removal, said before it is signed, and that the device is not
+    /// removed yet: a second removal would only void more of what it wrote.
+    fn check_may_remove(&self, signed: &Signed<DeviceRemoved>) -> Result<(), PolicyViolation> {
+        let DeviceRemoved { device, written_by } = signed.statement;
+        if device == written_by {
+            return Err(PolicyViolation::RemovesItself);
+        }
+        let principal = self
+            .principal_of(&device)
+            .ok_or(PolicyViolation::UnknownDevice(device))?;
+        let by_owner = self.member(&signed.signer).map(|member| member.role) == Some(Role::Owner);
+        if !by_owner && principal != signed.signer {
+            return Err(PolicyViolation::RemovesDeviceOfAnotherMember(device));
+        }
+        match self.removal_of(device) {
+            Some(_) => Err(PolicyViolation::AlreadyRemoved(device)),
+            None => Ok(()),
+        }
+    }
+
     /// Checks the rules that depend on the current policy and item states. Run by the author
     /// before signing; see the module documentation for why peers do not repeat it.
     pub fn check_policy(&self, body: &EventBody) -> Result<(), PolicyViolation> {
@@ -1692,6 +1763,7 @@ impl State {
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => Ok(()),
+            EventBody::DeviceRemoved(signed) => self.check_may_remove(signed),
             EventBody::Commented(comment) => {
                 if comment.text.trim().is_empty() && comment.resolves.is_empty() {
                     return Err(PolicyViolation::EmptyComment);

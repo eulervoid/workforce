@@ -96,10 +96,7 @@ impl State {
     /// The activity of `item`, in fold order, from `events`: the log, or as much of it as is at
     /// hand. A comment whose event is missing is left out.
     pub fn activity(&self, item: ItemId, events: &[Event]) -> Vec<Entry> {
-        let mut events: Vec<&Event> = events
-            .iter()
-            .filter(|event| !self.has_refused(event))
-            .collect();
+        let mut events: Vec<&Event> = events.iter().filter(|event| self.counts(event)).collect();
         // An id is a hash of the event: compare them only where the clocks tie.
         events.sort_by(|one, other| {
             (one.content.hlc.cmp(&other.content.hlc)).then_with(|| one.id().cmp(&other.id()))
@@ -382,6 +379,7 @@ impl State {
                 | EventBody::DraftRead(_)
                 | EventBody::HoldPlaced(_)
                 | EventBody::HoldLifted(_)
+                | EventBody::DeviceRemoved(_)
                 | EventBody::Unknown { .. } => continue,
             };
             entries.push(Entry {
@@ -481,11 +479,12 @@ impl State {
             | EventBody::DraftRead(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
+            | EventBody::DeviceRemoved(_)
             | EventBody::Unknown { .. } => false,
         }
     }
 
-    /// The item an event is about, if it is about one.
+    /// The item an event is about, if it is about one: also one that only a void event created.
     pub fn item_of(&self, event: &Event) -> Option<ItemId> {
         match &event.content.body {
             EventBody::TaskCreated(_) | EventBody::BundleCreated(_) => Some(event.id().into()),
@@ -502,7 +501,9 @@ impl State {
             EventBody::SessionEnded(SessionEnded { session, .. })
             | EventBody::SessionUsage(SessionUsage { session, .. })
             | EventBody::SessionTime(SessionTime { session, .. }) => {
-                self.session(*session).map(|session| session.task().into())
+                let workforce = self.workforce.as_ref()?;
+                let session = workforce.admitted_session(session)?;
+                Some(session.task().into())
             }
             EventBody::Reviewed(review) => Some(review.task.into()),
             EventBody::Merged(merged) => Some(merged.task.into()),
@@ -523,6 +524,7 @@ impl State {
             | EventBody::ForkAnnounced(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
+            | EventBody::DeviceRemoved(_)
             | EventBody::Unknown { .. } => None,
         }
     }

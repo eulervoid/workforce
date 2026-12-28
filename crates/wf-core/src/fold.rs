@@ -3,21 +3,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::crdt::{Lww, Stamp};
-use crate::event::{BundleChange, Change, Event, EventBody, InviteKind, TaskLinked};
+use crate::crdt::{Lww, SetChange, Stamp};
+use crate::event::{
+    BundleChange, Change, Event, EventBody, EventContent, InviteCreated, InviteKind,
+    SessionStarted, TaskLinked,
+};
 use crate::hold::Hold;
 use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
-use crate::identity::DeviceKey;
-use crate::identity::{Actor, AgentId, PrincipalKey, Role};
+use crate::identity::{Actor, AgentId, DeviceKey, PrincipalKey, Role, Signed};
 use crate::item::{
     Bundle, Comment, Merge, MergeClaim, Resolved, Review, StateMove, Task, TaskState,
 };
 use crate::name::Handle;
 use crate::refs;
+use crate::removal::void_in_history;
 use crate::session::{Ended, Session, Verdict};
 use crate::state::{
-    AgentDefinition, Announcement, Binding, Feed, FeedHead, ForkState, Invite, Joined, Known,
-    Member, Neighbours, Origin, PolicyDoc, State, Workforce,
+    AgentDefinition, Announcement, Binding, Feed, FeedHead, ForkState, Invite, Joined, Member,
+    Origin, PolicyDoc, State, VoidSubjects, Workforce,
 };
 use crate::target::{Added, MoveCause, TargetMove};
 
@@ -29,9 +32,60 @@ impl State {
             Origin::History => self.take_in_history(event, id),
             Origin::Own => {
                 self.record_head(event, id);
-                self.fold_own(event, id);
+                self.index.take_in(event, id);
+                if self.judge_arrival(event, id) {
+                    self.fold_void(event, id);
+                } else {
+                    self.fold_own(event, id);
+                }
             }
         }
+    }
+
+    /// Whether a removal changed which of the events folded before it are void. The state still
+    /// takes in events, but is not to be read until [`State::refold`].
+    pub fn is_outdated(&self) -> bool {
+        self.outdated
+    }
+
+    /// Folds the bodies of the applied events again, now that it is known which are void. `log`
+    /// is all of them, in the order they were applied.
+    pub fn refold<'a>(&mut self, log: impl IntoIterator<Item = &'a Event>) {
+        let mut own: Vec<(EventId, &Event)> = Vec::new();
+        let mut history = BTreeMap::new();
+        for event in log {
+            let id = event.id();
+            match self.origin_of(&id) {
+                Some(Origin::Own) => own.push((id, event)),
+                Some(Origin::History) => {
+                    history.insert(id, event.clone());
+                }
+                None => {}
+            }
+        }
+        debug_assert_eq!(own.len() + history.len(), self.event_count, "the whole log");
+        self.workforce = None;
+        for (id, event) in own {
+            if self.refused.contains_key(&id) {
+                continue;
+            }
+            if self.removals.is_void(&event.content.author, &id) {
+                self.fold_void(event, id);
+            } else {
+                self.fold_own(event, id);
+            }
+            // Only a fork that has its whole history has events of its own after the genesis.
+            if matches!(event.content.body, EventBody::Genesis(_))
+                && let Some(ForkState::TakingIn {
+                    wanted, admitted, ..
+                }) = (self.workforce.as_mut()).and_then(|workforce| workforce.fork.as_mut())
+            {
+                wanted.clear();
+                *admitted = std::mem::take(&mut history);
+                self.fold_history();
+            }
+        }
+        self.outdated = false;
     }
 
     /// Records a stored event that this version refuses, for `reason`, without folding its body:
@@ -46,25 +100,10 @@ impl State {
         let content = &event.content;
         self.event_count += 1;
         self.latest_hlc = self.latest_hlc.max(content.hlc);
-        self.index.known.insert(
-            id,
-            Known {
-                hlc: content.hlc,
-                parents: event.causal_parents().collect(),
-                author: content.author,
-                seq: content.seq,
-                origin,
-            },
-        );
+        let around = self.index.record(event, id, origin);
         let head = FeedHead {
             seq: content.seq,
             id,
-        };
-        let around = Neighbours {
-            has_child: self.index.extended.contains(&id),
-            has_sibling: content
-                .prev
-                .is_some_and(|prev| !self.index.extended.insert(prev)),
         };
         self.feeds
             .entry(content.author)
@@ -137,11 +176,91 @@ impl State {
                 announcements: BTreeMap::new(),
                 holds: BTreeMap::new(),
                 lifted_holds: BTreeSet::new(),
+                void: VoidSubjects::default(),
             });
             return;
         }
 
         self.fold_body(event, id, stamp, Origin::Own);
+    }
+
+    /// Takes in a void event: nothing it says is in the state, but admission still finds what it
+    /// created.
+    fn fold_void(&mut self, event: &Event, id: EventId) {
+        let Some(workforce) = self.workforce.as_mut() else {
+            return;
+        };
+        let content = &event.content;
+        let stamp = Stamp {
+            hlc: content.hlc,
+            id,
+        };
+        let principal = content.actor.principal();
+        match &content.body {
+            EventBody::TaskCreated(_) => {
+                workforce.void.tasks.insert(id.into());
+            }
+            EventBody::BundleCreated(_) => {
+                workforce.void.bundles.insert(id.into());
+            }
+            EventBody::SessionStarted(started) => {
+                let session = workforce.started_session(started, content, stamp);
+                workforce.void.sessions.insert(session.id, session);
+            }
+            EventBody::AgentDefined(crate::event::AgentDefined { name, .. })
+            | EventBody::AgentRemoved(crate::event::AgentRemoved { name }) => {
+                let agent = AgentId {
+                    principal: workforce.canonical(&principal),
+                    name: name.clone(),
+                };
+                workforce.void.agents.insert(agent);
+            }
+            EventBody::InviteCreated(signed) => {
+                let invite = created_invite(signed, content.author);
+                workforce.void.invites.insert(id, invite);
+            }
+            EventBody::DeviceBound(_) => {
+                let binding = Binding { principal, stamp };
+                workforce.void.bind(content.author, binding);
+            }
+            EventBody::MemberJoined(_) => {
+                let joins = workforce.void.members.entry(principal).or_default();
+                joins.insert(id);
+                let binding = Binding { principal, stamp };
+                workforce.void.bind(content.author, binding);
+            }
+            EventBody::HoldPlaced(placed) => {
+                workforce.void.holds.insert(id, placed.scope);
+            }
+            // They create nothing that a later event can name, or only what admission looks for
+            // in the causal past, as a comment.
+            EventBody::Genesis(_)
+            | EventBody::PolicySet(_)
+            | EventBody::WorkforceRenamed(_)
+            | EventBody::DeviceProfile(_)
+            | EventBody::ForkAnnounced(_)
+            | EventBody::DeviceRemoved(_)
+            | EventBody::TaskEdited(_)
+            | EventBody::TaskMoved(_)
+            | EventBody::TaskLinked(_)
+            | EventBody::ItemArchived(_)
+            | EventBody::ItemUnarchived(_)
+            | EventBody::Commented(_)
+            | EventBody::BundleEdited(_)
+            | EventBody::BundleMoved(_)
+            | EventBody::SessionEnded(_)
+            | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
+            | EventBody::Reviewed(_)
+            | EventBody::Merged(_)
+            | EventBody::TargetMoved(_)
+            | EventBody::MergeClaimed(_)
+            | EventBody::CheckRun(_)
+            | EventBody::MentionsRead(_)
+            | EventBody::DraftRead(_)
+            | EventBody::HoldLifted(_)
+            | EventBody::Unknown { .. } => {}
+        }
     }
 
     /// Takes in an event of the history this workforce was forked from. It is only recorded here:
@@ -196,6 +315,8 @@ impl State {
             })
             .collect();
         history.sort_by_key(|(stamp, _)| *stamp);
+        self.void_in_history = void_in_history(&history);
+        history.retain(|(stamp, _)| !self.void_in_history.contains(&stamp.id));
         workforce.handles_in_history = handles_given_in(&history);
         for (stamp, event) in history {
             self.fold_body(&event, stamp.id, stamp, Origin::History);
@@ -228,6 +349,7 @@ impl State {
                     | EventBody::CheckRun(_)
                     | EventBody::HoldPlaced(_)
                     | EventBody::HoldLifted(_)
+                    | EventBody::DeviceRemoved(_)
                     | EventBody::Unknown { .. }
             )
         {
@@ -253,17 +375,15 @@ impl State {
                 );
             }
             EventBody::InviteCreated(signed) => {
-                let created = &signed.statement;
-                workforce.invites.insert(
-                    id,
-                    Invite {
-                        kind: created.kind.clone(),
-                        principal: signed.signer,
-                        key: created.invite,
-                        expires_ms: created.expires_ms,
-                        redeemed_by: BTreeSet::new(),
-                    },
-                );
+                workforce
+                    .invites
+                    .insert(id, created_invite(signed, content.author));
+            }
+            EventBody::DeviceRemoved(signed) => {
+                // The device stays bound: what it wrote before is of its principal.
+                for member in workforce.members.values_mut() {
+                    member.devices.remove(&signed.statement.device);
+                }
             }
             EventBody::DeviceBound(bound) => {
                 let Some(invite) = workforce.invites.get_mut(&bound.invite) else {
@@ -365,30 +485,13 @@ impl State {
                 }
             }
             EventBody::SessionStarted(started) => {
-                let session = SessionId::from(id);
+                let session = workforce.started_session(started, content, stamp);
                 workforce
                     .sessions_by_item
                     .entry(started.task)
                     .or_default()
-                    .insert(session);
-                workforce.sessions.insert(
-                    session,
-                    Session {
-                        id: session,
-                        agent: AgentId {
-                            principal: workforce.canonical(&content.actor.principal()),
-                            name: started.agent.clone(),
-                        },
-                        task: started.task,
-                        role: started.role.clone(),
-                        device: content.author,
-                        started: stamp,
-                        ended: None,
-                        head: None,
-                        usage: None,
-                        tool_time: None,
-                    },
-                );
+                    .insert(session.id);
+                workforce.sessions.insert(session.id, session);
             }
             EventBody::SessionEnded(ended) => {
                 if let Some(session) = workforce.sessions.get_mut(&ended.session)
@@ -512,17 +615,21 @@ impl State {
                 }
             }
             EventBody::TaskCreated(created) => {
-                let item_id = TaskId::from(id);
+                let task = TaskId::from(id);
+                let mut created = created.clone();
+                created.bundle = created.bundle.filter(|id| workforce.has_bundle(id));
+                created.depends_on.retain(|id| workforce.has_task(id));
                 workforce.tasks.insert(
-                    item_id,
-                    Task::new(item_id, content.actor.clone(), stamp, created),
+                    task,
+                    Task::new(task, content.actor.clone(), stamp, &created),
                 );
             }
             EventBody::TaskEdited(edited) => {
+                let bundles = &workforce.bundles;
                 if let Some(item) = workforce.tasks.get_mut(&edited.task) {
                     item.item.touch(stamp, &content.actor);
                     for change in &edited.changes {
-                        apply_change(item, change, stamp, &content.actor);
+                        apply_change(item, change, stamp, &content.actor, bundles);
                     }
                 }
             }
@@ -543,6 +650,11 @@ impl State {
                 task: item,
                 depends_on,
             }) => {
+                let (SetChange::Add(target) | SetChange::Remove { value: target, .. }) = depends_on;
+                // Nothing waits for a void task.
+                if !workforce.has_task(target) {
+                    return;
+                }
                 if let Some(item) = workforce.tasks.get_mut(item) {
                     item.item.touch(stamp, &content.actor);
                     item.depends_on.apply(depends_on, stamp);
@@ -653,6 +765,14 @@ impl State {
 }
 
 impl Workforce {
+    fn has_task(&self, id: &TaskId) -> bool {
+        self.tasks.contains_key(id)
+    }
+
+    fn has_bundle(&self, id: &BundleId) -> bool {
+        self.bundles.contains_key(id)
+    }
+
     /// The item with this id, whatever its kind.
     fn item_mut(&mut self, id: ItemId) -> Option<&mut crate::item::Item> {
         let task = TaskId::from_bytes(*id.as_bytes());
@@ -660,6 +780,29 @@ impl Workforce {
         match self.tasks.get_mut(&task) {
             Some(task) => Some(&mut task.item),
             None => self.bundles.get_mut(&bundle).map(|bundle| &mut bundle.item),
+        }
+    }
+
+    fn started_session(
+        &self,
+        started: &SessionStarted,
+        content: &EventContent,
+        stamp: Stamp,
+    ) -> Session {
+        Session {
+            id: SessionId::from(stamp.id),
+            agent: AgentId {
+                principal: self.canonical(&content.actor.principal()),
+                name: started.agent.clone(),
+            },
+            task: started.task,
+            role: started.role.clone(),
+            device: content.author,
+            started: stamp,
+            ended: None,
+            head: None,
+            usage: None,
+            tool_time: None,
         }
     }
 
@@ -733,7 +876,26 @@ fn handles_given_in(history: &[(Stamp, Event)]) -> BTreeMap<PrincipalKey, Handle
     handles
 }
 
-fn apply_change(item: &mut Task, change: &Change, stamp: Stamp, actor: &Actor) {
+fn created_invite(signed: &Signed<InviteCreated>, made_on: DeviceKey) -> Invite {
+    let created = &signed.statement;
+    Invite {
+        kind: created.kind.clone(),
+        principal: signed.signer,
+        key: created.invite,
+        expires_ms: created.expires_ms,
+        made_on,
+        redeemed_by: BTreeSet::new(),
+    }
+}
+
+/// `bundles` are those there are: a task put into a void one is in none.
+fn apply_change(
+    item: &mut Task,
+    change: &Change,
+    stamp: Stamp,
+    actor: &Actor,
+    bundles: &BTreeMap<BundleId, Bundle>,
+) {
     match change {
         Change::Title(title) => {
             item.item.title.set(title.clone(), stamp);
@@ -771,7 +933,8 @@ fn apply_change(item: &mut Task, change: &Change, stamp: Stamp, actor: &Actor) {
         Change::Labels(change) => item.labels.apply(change, stamp),
         Change::Requires(change) => item.requires.apply(change, stamp),
         Change::Bundle(bundle) => {
-            item.bundle.set(*bundle, stamp);
+            let bundle = bundle.filter(|id| bundles.contains_key(id));
+            item.bundle.set(bundle, stamp);
         }
         Change::Target(target) => {
             item.target.set(target.clone(), stamp);

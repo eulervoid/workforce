@@ -19,7 +19,7 @@ pub const SNAPSHOT_INTERVAL: usize = 256;
 
 /// Bumped whenever the serialized shape of [`State`] or [`EventIndex`] changes. Snapshots are a
 /// cache: a mismatch discards the snapshot and refolds from the log.
-const SNAPSHOT_FORMAT: u32 = 40;
+const SNAPSHOT_FORMAT: u32 = 41;
 
 /// What a snapshot depends on besides the log. The version of wf covers what a release changed;
 /// the others what changed between two builds of one version.
@@ -135,6 +135,7 @@ impl<S: EventStore> Replica<S> {
                 }
             })?;
         }
+        let refolded = refold_if_outdated(&store, &mut state, &[])?;
 
         let mut replica = Self {
             store,
@@ -147,7 +148,8 @@ impl<S: EventStore> Replica<S> {
         // dropped from the pending set rather than failing the open.
         let pending = replica.store.pending()?;
         replica.receive_events(pending, Trust::Stored)?;
-        let needs_snapshot = replayed >= SNAPSHOT_INTERVAL || (!from_snapshot && replayed > 0);
+        let needs_snapshot =
+            refolded || replayed >= SNAPSHOT_INTERVAL || (!from_snapshot && replayed > 0);
         if needs_snapshot {
             replica.write_snapshot()?;
         }
@@ -404,7 +406,12 @@ impl<S: EventStore> Replica<S> {
         parked: &[Event],
         released: &[EventId],
     ) -> Result<(), StoreError> {
-        let snapshot = self.snapshot_due().then(|| self.snapshot()).transpose()?;
+        let refolded = self.state.is_outdated()
+            && refold_if_outdated(&self.store, Arc::make_mut(&mut self.state), applied)?;
+        // The snapshot before the refold would need it again at every open.
+        let snapshot = (refolded || self.snapshot_due())
+            .then(|| self.snapshot())
+            .transpose()?;
         self.store.commit(Commit {
             append: applied,
             pending: PendingChange::Update {
@@ -445,6 +452,21 @@ impl<S: EventStore> Replica<S> {
         self.snapshot_event_count = self.state.event_count();
         Ok(())
     }
+}
+
+/// Folds the state again from the log and then `applied`, which is not in the log yet, when a
+/// removal made void what was folded before it. Returns whether it did.
+fn refold_if_outdated<S: EventStore>(
+    store: &S,
+    state: &mut State,
+    applied: &[Event],
+) -> Result<bool, StoreError> {
+    if !state.is_outdated() {
+        return Ok(false);
+    }
+    let log = store.log_since(0)?;
+    state.refold(log.iter().chain(applied));
+    Ok(true)
 }
 
 /// `None` when there is no snapshot, or it is stale, unreadable or ahead of the log.
@@ -510,8 +532,8 @@ mod tests {
     }
 
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
-        40,
-        23101,
-        "5jkvjit6bs4b435ujzr4uiferlj5oudhroau3xeyxidsufeqr72q",
+        41,
+        26709,
+        "4cguix3wgqqcs2zm3xlxtfqb42kk5z7ur5fslmlgyscik4yia5sq",
     );
 }

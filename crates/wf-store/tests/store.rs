@@ -995,3 +995,40 @@ fn a_stored_pending_event_that_admission_refuses_is_dropped_on_open() {
     assert_eq!(reopened.state().pending_events().count(), 0);
     assert_eq!(reopened.store().log_since(0).unwrap().len(), 2);
 }
+
+/// The removal of a device arrives after what the device wrote without the removal having seen it:
+/// alone, in a batch, or between two starts.
+#[test]
+fn a_removal_that_arrives_late_makes_void_what_the_store_holds() {
+    let fixture = Fixture::new(2);
+    let state = fixture.state();
+    let void = fixture.author(&state, 1, 2_000, create("void"));
+    let body = fixture.remove_device(0, fixture.devices[1].key());
+    let removal = fixture.author(&state, 0, 2_001, body);
+    let mut expected = fixture.state();
+    for event in [&removal, &void] {
+        expected.receive(event.clone(), Trust::Untrusted).unwrap();
+    }
+
+    let in_turn = TempDir::new().unwrap();
+    let mut replica = new_replica(&in_turn, &fixture);
+    replica.receive(void.clone()).unwrap();
+    assert_eq!(titles(replica.state()), ["void"]);
+    replica.receive(removal.clone()).unwrap();
+    assert_eq!(replica.state(), &expected);
+
+    let in_a_batch = TempDir::new().unwrap();
+    let mut batched = new_replica(&in_a_batch, &fixture);
+    (batched.receive_batch(vec![void.clone(), removal.clone()])).unwrap();
+    assert_eq!(batched.state(), &expected);
+
+    // A void event is stored and sent on as any other.
+    let author = fixture.devices[1].key();
+    assert_eq!(replica.store().feed_since(&author, 0).unwrap(), [void.id()]);
+    drop(replica);
+    let reopened = Replica::open(open(&in_turn), fixture.workforce()).unwrap();
+    assert_eq!(reopened.state(), &expected);
+    drop(reopened);
+    let refolded = Replica::refold(open(&in_turn), fixture.workforce()).unwrap();
+    assert_eq!(refolded.state(), &expected);
+}

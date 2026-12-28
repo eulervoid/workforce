@@ -7,15 +7,15 @@ use crate::body::StepId;
 use crate::crdt::SetChange;
 use crate::event::{
     AgentDefined, BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, CommentKind,
-    Commented, DeviceBound, DeviceProfile, DraftRead, Event, EventBody, EventBuilder,
-    ForkAnnounced, ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated, InviteKind, ItemRef,
-    MemberAccepted, MemberJoined, MentionsRead, PolicySet, SessionEnded, SessionStarted,
-    SessionUsage, TaskCreated, TaskEdited, TaskLinked, TaskMoved, WorkforceRenamed,
+    Commented, DeviceBound, DeviceProfile, DeviceRemoved, DraftRead, Event, EventBody,
+    EventBuilder, ForkAnnounced, ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated,
+    InviteKind, ItemRef, MemberAccepted, MemberJoined, MentionsRead, PolicySet, SessionEnded,
+    SessionStarted, SessionUsage, TaskCreated, TaskEdited, TaskLinked, TaskMoved, WorkforceRenamed,
 };
 use crate::hold::HoldScope;
 use crate::id::{BundleId, CommentId, EventId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{
-    Actor, AgentId, DeviceSigner, InviteSigner, MemberSeed, PrincipalSigner, Signed,
+    Actor, AgentId, DeviceKey, DeviceSigner, InviteSigner, MemberSeed, PrincipalSigner, Signed,
 };
 use crate::item::Priority;
 pub use crate::item::{BundleState, TaskState};
@@ -322,6 +322,16 @@ impl Fixture {
             .unwrap()
     }
 
+    /// The removal of `device`, signed by the founder for the event that device `by` writes.
+    pub fn remove_device(&self, by: usize, device: DeviceKey) -> EventBody {
+        removal(
+            &self.founder,
+            self.workforce(),
+            self.devices[by].key(),
+            device,
+        )
+    }
+
     /// A policy signed by `signer` for the event that `device` would write next on `state` at
     /// `now_ms`, for the workforce of `state`.
     pub fn policy_set(
@@ -383,6 +393,17 @@ impl Fixture {
             .unwrap(),
         )
     }
+}
+
+/// The removal of `device`, signed by `signer` for an event that `written_by` writes.
+pub fn removal(
+    signer: &PrincipalSigner,
+    workforce: WorkforceId,
+    written_by: DeviceKey,
+    device: DeviceKey,
+) -> EventBody {
+    let statement = DeviceRemoved { device, written_by };
+    EventBody::DeviceRemoved(Signed::sign(signer, Some(workforce), statement).unwrap())
 }
 
 pub fn create(title: &str) -> EventBody {
@@ -843,6 +864,12 @@ pub fn golden_state() -> State {
         2_016,
         bundle_moved(bundle, BundleState::Open),
     );
+    let before_removal = parent.clone();
+    let removed_in_parent = fixture.remove_device(0, fixture.devices[1].key());
+    apply(&mut parent, 0, 2_017, removed_in_parent);
+    let void = fixture.author(&before_removal, 1, 2_017, create("Void in the parent"));
+    parent.receive(void.clone(), Trust::Untrusted).unwrap();
+    history.push(void);
 
     // A new principal founds the fork, so the old one becomes an alias.
     let fork_founder = PrincipalSigner::from_bytes(&[200; 32]).unwrap();
@@ -1120,6 +1147,68 @@ pub fn golden_state() -> State {
     let refused = comment(ItemId::from_bytes([99; 32]), "Lost");
     let refused = fixture.author_as(&state, 0, fork_actor.clone(), 8_005, refused);
     state.replay(&refused).unwrap();
+
+    // The joined device is removed, and creates one of everything before it hears of it.
+    let mut unaware = state.clone();
+    let removed = removal(
+        &fork_founder,
+        child_workforce,
+        fixture.devices[0].key(),
+        joiner.key(),
+    );
+    act(&mut state, 0, 8_006, removed);
+    let void_secret = InviteSigner::generate([5; 32]);
+    let invited = InviteCreated {
+        kind: InviteKind::Member {
+            handle: Handle::new("lovelace").unwrap(),
+        },
+        invite: void_secret.key(),
+        expires_ms: 9_000_000,
+    };
+    let invited = Signed::sign(&fork_founder, Some(child_workforce), invited).unwrap();
+    let mut void_invite = None;
+    for body in [
+        create("Void work"),
+        create_bundle("Void bundle", BundleState::Open),
+        start_session("coder", task),
+        define_agent("void"),
+        place_hold(HoldScope::Workforce),
+        EventBody::InviteCreated(invited),
+    ] {
+        let event = unaware
+            .builder(joiner.key(), fork_actor.clone(), 8_007)
+            .unwrap()
+            .sign(&joiner, body)
+            .unwrap();
+        unaware.receive(event.clone(), Trust::Untrusted).unwrap();
+        state.receive(event.clone(), Trust::Untrusted).unwrap();
+        void_invite = Some(event);
+    }
+    let void_invite = void_invite.expect("the invite is the last of them").id();
+    let void_member = PrincipalSigner::from_bytes(&[53; 32]).unwrap();
+    let void_device = DeviceSigner::from_bytes(&[54; 32]).unwrap();
+    let accepted = MemberAccepted {
+        invite: void_invite,
+        device: void_device.key(),
+    };
+    let joined = MemberJoined {
+        invite: void_invite,
+        proof: void_secret
+            .prove(child_workforce, void_invite, void_device.key())
+            .unwrap(),
+        accepted: Signed::sign(&void_member, Some(child_workforce), accepted).unwrap(),
+    };
+    let joined = unaware
+        .builder(
+            void_device.key(),
+            Actor::Principal(void_member.key()),
+            8_008,
+        )
+        .unwrap()
+        .sign(&void_device, EventBody::MemberJoined(joined))
+        .unwrap();
+    state.receive(joined, Trust::Untrusted).unwrap();
+    assert!(!state.is_outdated(), "what is void came after the removal");
     state
 }
 
@@ -1209,6 +1298,14 @@ mod tests {
         assert!(!workforce.sessions_by_item.is_empty());
         assert!(!workforce.lifted_holds.is_empty());
         assert!(state.refused_events().next().is_some());
+        assert!(!state.removals().is_empty());
+        assert!(state.void_events().count() > 1);
+        assert!(!state.void_in_history.is_empty());
+        let void = &workforce.void;
+        assert!(!void.tasks.is_empty() && !void.bundles.is_empty());
+        assert!(!void.sessions.is_empty() && !void.agents.is_empty());
+        assert!(!void.invites.is_empty() && !void.holds.is_empty());
+        assert!(!void.devices.is_empty() && !void.members.is_empty());
         assert!(!state.holds().is_empty());
         assert!(
             workforce

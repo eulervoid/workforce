@@ -31,6 +31,7 @@ pub mod policy;
 pub mod recovery;
 pub mod refs;
 pub mod remedy;
+pub mod removal;
 pub mod resign;
 pub mod resolve;
 pub mod review;
