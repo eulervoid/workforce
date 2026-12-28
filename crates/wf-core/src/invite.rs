@@ -51,7 +51,9 @@ pub enum JoinRefusal {
     NotServed,
     #[error("this device could not read its log")]
     Unreadable,
-    #[error("the device that made the invite was removed")]
+    #[error(
+        "the invite was withdrawn: the device that made it was removed, or who made it is no longer an owner"
+    )]
     Withdrawn,
 }
 
@@ -174,7 +176,11 @@ impl State {
         now_ms: u64,
     ) -> Result<(), JoinRefusal> {
         let workforce = self.workforce_id().ok_or(JoinRefusal::NotServed)?;
-        let known = self.invite(invite).ok_or(JoinRefusal::UnknownInvite)?;
+        let known = self.invite(invite).ok_or(if self.is_void_invite(invite) {
+            JoinRefusal::Withdrawn
+        } else {
+            JoinRefusal::UnknownInvite
+        })?;
         if known
             .key
             .verify_proof(workforce, *invite, device, proof)

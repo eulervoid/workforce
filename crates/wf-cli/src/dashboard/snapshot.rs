@@ -6,7 +6,7 @@ use wf_core::event::{Event, EventBody};
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
-use wf_core::identity::{Actor, DeviceKey};
+use wf_core::identity::{Actor, DeviceKey, Role};
 use wf_core::inbox::{InboxKind, PrincipalReviewReason, Stale, Waiting as InboxWaiting};
 use wf_core::item::{TaskEntry, TaskState};
 use wf_core::policy::BranchName;
@@ -48,6 +48,8 @@ pub struct Snapshot {
     pub flagged: Vec<Flag>,
     /// The other devices, with whether each is there.
     pub devices: Vec<view::DeviceStatus>,
+    /// The members with what each may do, the founder first; empty while there is only one.
+    pub members: Vec<MemberRow>,
     /// The holds on the workforce or this device that stand, the oldest first.
     pub holds: Vec<view::HoldView>,
     /// What waits for a commit that has not arrived from another device, one line each.
@@ -586,6 +588,7 @@ impl Snapshot {
             flagged,
             awaiting_commits: view::awaiting_lines(state, awaited),
             devices,
+            members: member_rows(state),
             holds: state
                 .holds_on(own)
                 .map(|hold| view::hold_view(state, hold))
@@ -608,6 +611,29 @@ impl Snapshot {
             links: Links::take(state),
         }
     }
+}
+
+/// A member on the Now tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberRow {
+    /// `@bob`.
+    pub label: String,
+    pub role: Role,
+}
+
+fn member_rows(state: &State) -> Vec<MemberRow> {
+    let mut rows: Vec<MemberRow> = state
+        .members()
+        .map(|(principal, member)| MemberRow {
+            label: state.principal_label(principal),
+            role: member.role,
+        })
+        .collect();
+    if rows.len() < 2 {
+        return Vec::new();
+    }
+    rows.sort_by(|one, other| (one.role, &one.label).cmp(&(other.role, &other.label)));
+    rows
 }
 
 fn counts(state: &State, graph: &DependencyGraph) -> Counts {

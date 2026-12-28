@@ -13,6 +13,7 @@ pub const WF_COMMAND_GROUPS: &[&str] = &[
     "inbox",
     "invite",
     "mentions",
+    "owner",
     "permissions",
     "policy",
     "sandbox",

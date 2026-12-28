@@ -968,8 +968,13 @@ fn devices_and_members_are_listed_and_editable() {
 
     let members = sandbox.json(&["members"]);
     assert_eq!(members[0]["handle"], "@ada");
-    assert_eq!(members[0]["role"], "owner");
+    assert_eq!(members[0]["role"], "founder");
     assert_eq!(members[0]["devices"][0], "work-laptop");
+
+    let error = sandbox.fail(&["owner", "add", "@bob"]);
+    assert!(error.contains("there is no member @bob"), "{error}");
+    let error = sandbox.fail(&["owner", "remove", "@ada"]);
+    assert!(error.contains("whose role does not change"), "{error}");
 
     let error = sandbox.fail(&["device", "edit"]);
     assert!(error.contains("nothing to change"), "{error}");
@@ -1814,6 +1819,21 @@ mod work {
             .env("WF_SESSION", session)
             .output()
             .unwrap()
+    }
+
+    #[test]
+    fn an_agent_session_adds_and_removes_no_owner() {
+        let wf = Sandbox::new();
+        wf.run(&["init", "--name", "demo"]);
+        wf.run(&["agent", "add", "coder", "--harness", "opencode"]);
+        let task = wf.add(&["--title", "Build it"]);
+        let session = start_session(&wf, short(&task));
+        for change in ["add", "remove"] {
+            let output = as_session(&wf, &session, &["owner", change, "@bob"]);
+            assert!(!output.status.success());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("cannot add or remove owners"), "{error}");
+        }
     }
 
     #[test]

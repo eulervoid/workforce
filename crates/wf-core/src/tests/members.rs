@@ -337,10 +337,9 @@ fn only_an_owner_invites_a_member() {
         )
         .unwrap(),
     );
-    let grace = Actor::Principal(fixture.member.key());
     assert_eq!(
-        state.check_actor(fixture.member_device.key(), &grace, &by_member),
-        Err(PolicyViolation::MemberInviteByNonOwner)
+        state.check_policy(&by_member),
+        Err(PolicyViolation::OwnersOnly("invites a member"))
     );
     let event = author(
         &state,

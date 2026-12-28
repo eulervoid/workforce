@@ -13,9 +13,10 @@ use crate::id::{BundleId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceI
 use crate::identity::{Actor, AgentId, DeviceKey, InviteKey, PrincipalKey, Role};
 use crate::item::{Bundle, Item, Task, TaskEntry};
 use crate::name::{AgentName, Handle, HarnessName, Requirement};
+use crate::owners::OwnerIndex;
 use crate::policy::{BranchName, DEFAULT_POLICY_TOML, Policy, PolicyError, UnknownKey};
 use crate::remedy::Remedy;
-use crate::removal::{AppliedRemoval, Join, Removal, Removals};
+use crate::removal::{AppliedRemoval, Join, Judgement, Removal};
 use crate::session::{AgentRoles, Session, SessionRole};
 use crate::sync::{FeedVersion, Versions};
 use crate::target::TargetChain;
@@ -32,7 +33,7 @@ pub const MAX_PENDING_BINDINGS: usize = 64;
 /// Bumped whenever the same log folds to another state than before: a body or a variant this
 /// version learned to read, a changed rule of admission or of the fold. A state folded under
 /// another version is folded again from the log.
-pub const FOLD_VERSION: u32 = 8;
+pub const FOLD_VERSION: u32 = 9;
 
 /// Whether an event's signatures still need checking. The store only holds verified events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +211,9 @@ pub struct EventIndex {
     pub(crate) joins: BTreeMap<DeviceKey, BTreeMap<EventId, Join>>,
     /// Every removal of a device, also one that does not count.
     pub(crate) removals: BTreeMap<EventId, AppliedRemoval>,
+    /// The devices the genesis seeded, with whose they are.
+    pub(crate) seeded: BTreeMap<DeviceKey, PrincipalKey>,
+    pub(crate) owners: OwnerIndex,
 }
 
 /// A device bound to a principal: by genesis, or by redeeming an invite.
@@ -459,7 +463,7 @@ pub struct State {
     /// The events of the local log that this version refuses, and why: known, so that what
     /// follows them is admitted, but not folded.
     pub(crate) refused: BTreeMap<EventId, String>,
-    pub(crate) removals: Removals,
+    pub(crate) judgement: Judgement,
     /// What was void in the workforces this one was forked from, and so is no history of it.
     pub(crate) void_in_history: BTreeSet<EventId>,
     /// Not encoded with the state: it grows with every event, and one who only reads the state
@@ -472,7 +476,7 @@ pub struct State {
     /// is refused, and so are events of another workforce.
     #[serde(skip)]
     pub(crate) expected: Option<WorkforceId>,
-    /// Whether a removal changed which of the events folded before it are void.
+    /// Whether a removal or an owner change made void, or no longer void, what was folded before it.
     #[serde(skip)]
     pub(crate) outdated: bool,
 }
@@ -542,6 +546,11 @@ impl State {
     pub fn member(&self, principal: &PrincipalKey) -> Option<&Member> {
         let workforce = self.workforce.as_ref()?;
         workforce.members.get(&workforce.canonical(principal))
+    }
+
+    /// What `principal` may do in the workforce. None when they are not a member.
+    pub fn role_of(&self, principal: &PrincipalKey) -> Option<Role> {
+        self.member(principal).map(|member| member.role)
     }
 
     /// The member a handle names, unless several members have it.

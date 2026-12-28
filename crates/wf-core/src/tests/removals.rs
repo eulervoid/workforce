@@ -1,6 +1,6 @@
 //! The removal of a device, and what is void because of it (SPEC §5 and §6).
 
-use crate::event::{Change, DeviceBound, Event, EventBody, HoldLifted, InviteCreated, InviteKind};
+use crate::event::{Change, Event, EventBody, HoldLifted, InviteCreated, InviteKind};
 use crate::hold::HoldScope;
 use crate::id::{CommentId, EventId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, DeviceKey, DeviceSigner, InviteSigner, PrincipalSigner, Signed};
@@ -12,20 +12,28 @@ use crate::validate::{Invalid, PolicyViolation};
 
 /// A replica: a state and the log it was folded from, folded again when it has to be.
 #[derive(Clone)]
-struct Peer {
-    state: State,
-    log: Vec<Event>,
+pub(super) struct Peer {
+    pub(super) state: State,
+    pub(super) log: Vec<Event>,
 }
 
 impl Peer {
-    fn new(fixture: &Fixture) -> Self {
+    /// Before the genesis.
+    pub(super) fn empty() -> Self {
+        Self {
+            state: State::new(),
+            log: Vec::new(),
+        }
+    }
+
+    pub(super) fn new(fixture: &Fixture) -> Self {
         Self {
             state: fixture.state(),
             log: vec![fixture.genesis.clone()],
         }
     }
 
-    fn receive(&mut self, event: &Event) -> Result<Disposition, Invalid> {
+    pub(super) fn receive(&mut self, event: &Event) -> Result<Disposition, Invalid> {
         let received = self.state.receive(event.clone(), Trust::Untrusted)?;
         assert!(received.rejected.is_empty());
         self.log.extend(received.applied);
@@ -35,19 +43,19 @@ impl Peer {
         Ok(received.disposition)
     }
 
-    fn applies(&mut self, event: &Event) {
+    pub(super) fn applies(&mut self, event: &Event) {
         assert_eq!(self.receive(event), Ok(Disposition::Applied));
     }
 
     /// Takes in whatever `other` has.
-    fn sync(&mut self, other: &Peer) {
+    pub(super) fn sync(&mut self, other: &Peer) {
         for event in &other.log {
             self.receive(event).unwrap();
         }
     }
 
     /// Writes the next event of `device` for `principal` and applies it.
-    fn write(
+    pub(super) fn write(
         &mut self,
         device: &DeviceSigner,
         principal: &PrincipalSigner,
@@ -70,13 +78,13 @@ impl Peer {
         event
     }
 
-    fn titles(&self) -> Vec<&str> {
+    pub(super) fn titles(&self) -> Vec<&str> {
         let mut titles: Vec<&str> = self.state.live_tasks().map(|task| task.title()).collect();
         titles.sort();
         titles
     }
 
-    fn void(&self, device: DeviceKey) -> Vec<EventId> {
+    pub(super) fn void(&self, device: DeviceKey) -> Vec<EventId> {
         self.state
             .void_events()
             .filter(|(author, _)| *author == device)
@@ -85,37 +93,14 @@ impl Peer {
     }
 }
 
-fn device(seed: u8) -> DeviceSigner {
+pub(super) fn device(seed: u8) -> DeviceSigner {
     DeviceSigner::from_bytes(&[seed; 32]).unwrap()
 }
 
-fn sorted(events: &[&Event]) -> Vec<EventId> {
+pub(super) fn sorted(events: &[&Event]) -> Vec<EventId> {
     let mut ids: Vec<EventId> = events.iter().map(|event| event.id()).collect();
     ids.sort();
     ids
-}
-
-/// The first event of `joiner`, which redeems a device invite of `principal` on `peer`.
-fn join(
-    fixture: &Fixture,
-    peer: &Peer,
-    joiner: &DeviceSigner,
-    principal: &PrincipalSigner,
-    (invite, secret): (&Event, &InviteSigner),
-    now_ms: u64,
-) -> Event {
-    let proof = secret
-        .prove(fixture.workforce(), invite.id(), joiner.key())
-        .unwrap();
-    let actor = Actor::Principal(principal.key());
-    let builder = peer.state.builder(joiner.key(), actor, now_ms).unwrap();
-    let bound = DeviceBound {
-        invite: invite.id(),
-        proof,
-    };
-    (builder.depending_on(invite.id()))
-        .sign(joiner, EventBody::DeviceBound(bound))
-        .unwrap()
 }
 
 #[test]
@@ -443,14 +428,7 @@ fn an_invite_of_a_removed_device_binds_nobody_who_joins_after_the_removal() {
         EventBody::InviteCreated(invite),
     );
     let second = device(65);
-    let bound = join(
-        &fixture,
-        &there,
-        &second,
-        &mallory,
-        (&invite, &secret),
-        3_105,
-    );
+    let bound = bound_by(&there.state, &second, &mallory, &invite, &secret, 3_105);
     there.applies(&bound);
     let by_second = there.write(&second, &mallory, 3_106, create("void as well"));
     there.write(&desktop, founder, 3_107, create("counts"));
@@ -562,12 +540,12 @@ fn what_a_void_removal_had_made_void_counts_again() {
     let invite = Signed::sign(member, Some(fixture.workforce()), invite).unwrap();
     let invite = here.write(laptop, member, 2_000, EventBody::InviteCreated(invite));
     let desktop = device(60);
-    here.applies(&join(
-        &fixture,
-        &here,
+    here.applies(&bound_by(
+        &here.state,
         &desktop,
         member,
-        (&invite, &secret),
+        &invite,
+        &secret,
         2_001,
     ));
     let base = here.clone();
@@ -662,10 +640,7 @@ fn a_fork_takes_in_nothing_that_was_void_in_its_parent() {
     parent.sync(&there);
 
     let genesis = fixture.fork(&parent.state, founder, 9_000);
-    let mut fork = Peer {
-        state: State::new(),
-        log: Vec::new(),
-    };
+    let mut fork = Peer::empty();
     fork.applies(&genesis);
     while fork.state.history_incomplete() {
         let wanted = fork.state.missing_parents();

@@ -13,8 +13,8 @@ use serde::Serialize;
 use crate::body::{Body, BodyError, StepId};
 use crate::event::{
     AgentDefined, BundleChange, Change, CheckStage, CommentKind, DeviceRemoved, EVENT_VERSION,
-    Event, EventBody, Genesis, InviteKind, MAX_EVENT_LEN, MemberAccepted, TaskCreated, TaskEdited,
-    TaskLinked, TaskMoved,
+    Event, EventBody, Genesis, InviteKind, MAX_EVENT_LEN, MemberAccepted, OwnerAdded, OwnerRemoved,
+    TaskCreated, TaskEdited, TaskLinked, TaskMoved,
 };
 use crate::hlc::HLC_TOLERANCE_MS;
 use crate::hold::HoldScope;
@@ -111,9 +111,15 @@ pub enum Invalid {
     AlreadyAMember(PrincipalKey),
     #[error("{0} is not an owner")]
     NotOwner(PrincipalKey),
+    #[error("{0} is not the founder, who alone adds and removes owners")]
+    NotFounder(PrincipalKey),
+    #[error("the role of the founder does not change")]
+    ChangesRoleOfFounder,
+    #[error("device {0} is of the founder, who alone removes it")]
+    RemovesDeviceOfFounder(DeviceKey),
     #[error("the {0} was signed for another event: its hlc is not the hlc of the event")]
     SignedForAnotherEvent(&'static str),
-    #[error("the removal was signed for another device to write")]
+    #[error("the statement was signed for another device to write")]
     SignedForAnotherDevice,
     #[error("a device cannot remove itself")]
     RemovesItself,
@@ -349,8 +355,6 @@ pub enum PolicyViolation {
     NotResolvable(CommentId),
     #[error("comment {} is resolved already", .0.short())]
     AlreadyResolved(CommentId),
-    #[error("only an owner invites a member")]
-    MemberInviteByNonOwner,
     #[error("@{0} is taken: a member or an open member invite has it")]
     HandleTaken(Handle),
     #[error("a device cannot remove itself; remove it from another one")]
@@ -359,8 +363,22 @@ pub enum PolicyViolation {
     UnknownDevice(DeviceKey),
     #[error("device {} is of another member, whose devices only an owner removes", .0.fmt_short())]
     RemovesDeviceOfAnotherMember(DeviceKey),
+    #[error("device {} is of an owner, whose devices only they and the founder remove", .0.fmt_short())]
+    RemovesDeviceOfOwner(DeviceKey),
     #[error("device {} is removed already", .0.fmt_short())]
     AlreadyRemoved(DeviceKey),
+    #[error("only an owner {0}")]
+    OwnersOnly(&'static str),
+    #[error("only the founder adds and removes owners")]
+    FounderOnly,
+    #[error("the role of the founder does not change")]
+    ChangesRoleOfFounder,
+    #[error("{} is not a member", .0.fmt_short())]
+    NotAMember(PrincipalKey),
+    #[error("{} is an owner already", .0.fmt_short())]
+    AlreadyOwner(PrincipalKey),
+    #[error("{} is not an owner", .0.fmt_short())]
+    NotAnOwner(PrincipalKey),
 }
 
 impl PolicyViolation {
@@ -440,12 +458,18 @@ impl PolicyViolation {
             | Self::NoLines { .. }
             | Self::NotResolvable(_)
             | Self::AlreadyResolved(_)
-            | Self::MemberInviteByNonOwner
             | Self::HandleTaken(_)
             | Self::RemovesItself
             | Self::UnknownDevice(_)
             | Self::RemovesDeviceOfAnotherMember(_)
-            | Self::AlreadyRemoved(_) => None,
+            | Self::RemovesDeviceOfOwner(_)
+            | Self::AlreadyRemoved(_)
+            | Self::OwnersOnly(_)
+            | Self::FounderOnly
+            | Self::ChangesRoleOfFounder
+            | Self::NotAMember(_)
+            | Self::AlreadyOwner(_)
+            | Self::NotAnOwner(_) => None,
         }
     }
 }
@@ -744,6 +768,8 @@ impl State {
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::DeviceRemoved(_)
+            | EventBody::OwnerAdded(_)
+            | EventBody::OwnerRemoved(_)
             | EventBody::Unknown { .. } => self.check_author(event)?,
         }
         self.check_body(event, trust)?;
@@ -1010,6 +1036,44 @@ impl State {
                 self.check_signed_by_actor(signed, event, trust, Role::Owner)
             }
             EventBody::DeviceRemoved(signed) => self.check_removal(signed, event, trust),
+            EventBody::OwnerAdded(signed) => {
+                self.check_signed_by_actor(signed, event, trust, Role::Founder)?;
+                let OwnerAdded { principal, hlc } = signed.statement;
+                if hlc != event.content.hlc {
+                    return Err(Invalid::SignedForAnotherEvent("addition of an owner"));
+                }
+                if principal == workforce.founder {
+                    return Err(Invalid::ChangesRoleOfFounder);
+                }
+                // By their own key here, not by one of the workforce this was forked from.
+                if workforce.canonical(&principal) != principal
+                    || !self.is_member_before(event, principal)
+                {
+                    return Err(Invalid::NotAMember(principal));
+                }
+                Ok(())
+            }
+            EventBody::OwnerRemoved(signed) => {
+                self.check_signed_by_actor(signed, event, trust, Role::Founder)?;
+                let OwnerRemoved {
+                    principal,
+                    hlc,
+                    written_by,
+                } = signed.statement;
+                if hlc != event.content.hlc {
+                    return Err(Invalid::SignedForAnotherEvent("removal of an owner"));
+                }
+                if written_by != event.content.author {
+                    return Err(Invalid::SignedForAnotherDevice);
+                }
+                if principal == workforce.founder {
+                    return Err(Invalid::ChangesRoleOfFounder);
+                }
+                if !self.was_owner_before(event, principal) {
+                    return Err(Invalid::NotOwner(principal));
+                }
+                Ok(())
+            }
             EventBody::AgentDefined(AgentDefined { .. })
             | EventBody::AgentRemoved(_)
             | EventBody::DeviceBound(_)
@@ -1218,9 +1282,19 @@ impl State {
         }
     }
 
-    /// A member removes their own devices, an owner those of any member; never the device that
-    /// writes the removal. Whose a device is follows from its bindings in the causal past of the
-    /// event: another that arrives does not change it.
+    /// Whether `principal` is the founder, or was made an owner by an event that `event` follows.
+    /// Whether they still are is not asked: a removal of the role may be void, and what they wrote
+    /// without it is void itself (SPEC §5, Owners).
+    fn was_owner_before(&self, event: &Event, principal: PrincipalKey) -> bool {
+        self.index.owners.founder == Some(principal)
+            || (self.index.owners.additions_of(principal))
+                .any(|addition| self.in_causal_past(event, addition))
+    }
+
+    /// A member removes their own devices, an owner those of any member, but not of the founder;
+    /// never the device that writes the removal. Whose a device is follows from its bindings in the
+    /// causal past of the event: another that arrives does not change it. The removal of a device
+    /// of another owner is admitted and void: who is one is not for admission to say.
     fn check_removal(
         &self,
         signed: &Signed<DeviceRemoved>,
@@ -1236,40 +1310,43 @@ impl State {
             return Err(Invalid::RemovesItself);
         }
         let workforce = self.workforce.as_ref().expect("checked by the caller");
-        let seeded = (workforce.devices.get(&device))
-            .filter(|binding| WorkforceId::from(binding.stamp.id) == workforce.id)
-            .map(|binding| binding.principal);
-        let joined = (self.index.joins.get(&device).into_iter().flatten())
-            .filter(|(join, _)| self.in_causal_past(event, **join))
-            .map(|(_, joined)| joined.principal);
-        let principals: Vec<PrincipalKey> = seeded.into_iter().chain(joined).collect();
+        let principals =
+            (self.index).principals_of(device, |join| self.in_causal_past(event, join));
         if principals.is_empty() {
             return Err(Invalid::UnknownDevice(device));
         }
-        let by_owner = workforce.admitted_role(&signed.signer) == Some(Role::Owner);
-        if by_owner || principals.contains(&signed.signer) {
+        if principals.contains(&signed.signer) || signed.signer == workforce.founder {
             Ok(())
-        } else {
+        } else if !self.was_owner_before(event, signed.signer) {
             Err(Invalid::RemovesDeviceOfAnotherMember(device))
+        } else if principals.contains(&workforce.founder) {
+            Err(Invalid::RemovesDeviceOfFounder(device))
+        } else {
+            Ok(())
         }
     }
 
-    /// A statement signed by a principal who holds at least `role` and is the actor of the event
-    /// that carries it, for this workforce.
+    /// A statement for this workforce, signed by the actor of the event that carries it, whose role
+    /// is `needed` or one that may do more. An owner may have lost the role since.
     fn check_signed_by_actor<T: Serialize>(
         &self,
         signed: &Signed<T>,
         event: &Event,
         trust: Trust,
-        role: Role,
+        needed: Role,
     ) -> Result<(), Invalid> {
         let workforce = self.workforce.as_ref().expect("checked by the caller");
-        let role_of_signer = workforce
-            .admitted_role(&signed.signer)
-            .ok_or(Invalid::NotAMember(signed.signer))?;
-        // `Owner` sorts before `Member`.
-        if role_of_signer > role {
-            return Err(Invalid::NotOwner(signed.signer));
+        if !workforce.admits_member(&signed.signer) {
+            return Err(Invalid::NotAMember(signed.signer));
+        }
+        match needed {
+            Role::Founder if signed.signer != workforce.founder => {
+                return Err(Invalid::NotFounder(signed.signer));
+            }
+            Role::Owner if !self.was_owner_before(event, signed.signer) => {
+                return Err(Invalid::NotOwner(signed.signer));
+            }
+            Role::Founder | Role::Owner | Role::Member => {}
         }
         if signed.signer != event.content.actor.principal() {
             return Err(Invalid::ActorMismatch);
@@ -1404,13 +1481,6 @@ impl State {
                     }
                     self.check_open_while_held(moved)
                 }
-                EventBody::InviteCreated(signed)
-                    if matches!(signed.statement.kind, InviteKind::Member { .. })
-                        && self.member(&actor.principal()).map(|member| member.role)
-                            != Some(Role::Owner) =>
-                {
-                    Err(PolicyViolation::MemberInviteByNonOwner)
-                }
                 EventBody::Genesis(_)
                 | EventBody::PolicySet(_)
                 | EventBody::WorkforceRenamed(_)
@@ -1445,6 +1515,8 @@ impl State {
                 | EventBody::HoldPlaced(_)
                 | EventBody::HoldLifted(_)
                 | EventBody::DeviceRemoved(_)
+                | EventBody::OwnerAdded(_)
+                | EventBody::OwnerRemoved(_)
                 | EventBody::Unknown { .. } => Ok(()),
             };
         };
@@ -1494,6 +1566,8 @@ impl State {
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::DeviceRemoved(_)
+            | EventBody::OwnerAdded(_)
+            | EventBody::OwnerRemoved(_)
             | EventBody::BundleMoved(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
             EventBody::BundleCreated(created) => match created.state {
                 BundleState::Draft => Ok(()),
@@ -1687,8 +1761,31 @@ impl State {
         Ok(())
     }
 
-    /// What admission asks of a removal, said before it is signed, and that the device is not
-    /// removed yet: a second removal would only void more of what it wrote.
+    /// Whether `principal` may do what an owner does.
+    pub fn is_owner(&self, principal: &PrincipalKey) -> bool {
+        self.role_of(principal)
+            .is_some_and(|role| role.includes(Role::Owner))
+    }
+
+    /// Refuses to make `principal` an owner, or to take the role back, before it is signed.
+    fn check_owner_change(
+        &self,
+        signer: &PrincipalKey,
+        principal: PrincipalKey,
+    ) -> Result<Role, PolicyViolation> {
+        if self.role_of(signer) != Some(Role::Founder) {
+            return Err(PolicyViolation::FounderOnly);
+        }
+        match self.role_of(&principal) {
+            None => Err(PolicyViolation::NotAMember(principal)),
+            Some(Role::Founder) => Err(PolicyViolation::ChangesRoleOfFounder),
+            Some(role @ (Role::Owner | Role::Member)) => Ok(role),
+        }
+    }
+
+    /// What is asked of a removal before it is signed: what admission asks, that it would count, and
+    /// that the device is not removed yet, as a second removal would only void more of what it
+    /// wrote.
     fn check_may_remove(&self, signed: &Signed<DeviceRemoved>) -> Result<(), PolicyViolation> {
         let DeviceRemoved { device, written_by } = signed.statement;
         if device == written_by {
@@ -1697,9 +1794,14 @@ impl State {
         let principal = self
             .principal_of(&device)
             .ok_or(PolicyViolation::UnknownDevice(device))?;
-        let by_owner = self.member(&signed.signer).map(|member| member.role) == Some(Role::Owner);
-        if !by_owner && principal != signed.signer {
-            return Err(PolicyViolation::RemovesDeviceOfAnotherMember(device));
+        if principal != signed.signer {
+            if !self.is_owner(&signed.signer) {
+                return Err(PolicyViolation::RemovesDeviceOfAnotherMember(device));
+            }
+            let by_founder = self.role_of(&signed.signer) == Some(Role::Founder);
+            if self.is_owner(&principal) && !by_founder {
+                return Err(PolicyViolation::RemovesDeviceOfOwner(device));
+            }
         }
         match self.removal_of(device) {
             Some(_) => Err(PolicyViolation::AlreadyRemoved(device)),
@@ -1713,6 +1815,11 @@ impl State {
         let Some(workforce) = &self.workforce else {
             return Ok(());
         };
+        if let Some(statement) = body.signed_as_owner()
+            && !self.is_owner(&statement.signer)
+        {
+            return Err(PolicyViolation::OwnersOnly(statement.does));
+        }
         let policy = &workforce.policy.value().policy;
         let item_of = |id: &TaskId| {
             workforce
@@ -1764,6 +1871,20 @@ impl State {
             | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => Ok(()),
             EventBody::DeviceRemoved(signed) => self.check_may_remove(signed),
+            EventBody::OwnerAdded(signed) => {
+                let principal = signed.statement.principal;
+                match self.check_owner_change(&signed.signer, principal)? {
+                    Role::Member => Ok(()),
+                    Role::Founder | Role::Owner => Err(PolicyViolation::AlreadyOwner(principal)),
+                }
+            }
+            EventBody::OwnerRemoved(signed) => {
+                let principal = signed.statement.principal;
+                match self.check_owner_change(&signed.signer, principal)? {
+                    Role::Owner => Ok(()),
+                    Role::Founder | Role::Member => Err(PolicyViolation::NotAnOwner(principal)),
+                }
+            }
             EventBody::Commented(comment) => {
                 if comment.text.trim().is_empty() && comment.resolves.is_empty() {
                     return Err(PolicyViolation::EmptyComment);

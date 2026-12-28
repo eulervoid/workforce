@@ -2,7 +2,9 @@
 
 use super::support::*;
 use crate::dashboard::app::{App, Effect, LogEntry, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Tab};
-use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, RowItem, Snapshot};
+use crate::dashboard::snapshot::{
+    Detail, InView, InboxEntry, MentionEntry, RowItem, Snapshot, Sources, Wanted,
+};
 use crate::render;
 use crate::view::{Flag, HoldScopeView, HoldView, TaskRefView};
 use jiff::tz::TimeZone;
@@ -941,6 +943,36 @@ fn the_now_tab_lists_the_other_devices_with_when_each_was_seen_and_which_are_gon
         drawn.style_at(column, row).fg,
         drawn.style_at(flag_column, flag_row).fg
     );
+}
+
+#[test]
+fn the_now_tab_lists_the_members_with_their_roles_once_there_are_several() {
+    use wf_core::testing::{Fixture, owner_added};
+
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let (founders, member) = (fixture.devices[0].key(), fixture.member.key());
+    let body = owner_added(&state, founders, &fixture.founder, 2_000, member);
+    fixture.apply(&mut state, 0, 2_000, body);
+    let graph = state.dependency_graph();
+    let inbox = state.inbox(fixture.founder.key());
+    let sources = Sources {
+        state: &state,
+        graph: &graph,
+        inbox: &inbox,
+        detail_events: &[],
+        comment_texts: &Default::default(),
+        event: &|_| None,
+        own: founders,
+        merges: &[],
+        machine_faults: &Default::default(),
+        now_ms: 3_000,
+        detail_width: 60,
+    };
+    let taken = Snapshot::take(&sources, &[], &[], None, Vec::new(), Wanted::default());
+    let mut app = App::new(taken, TimeZone::UTC);
+    app.resize(60, 20);
+    insta::assert_snapshot!(screen(&mut app, 60, 20));
 }
 
 #[test]

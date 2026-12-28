@@ -2,7 +2,7 @@
 
 use anyhow::bail;
 use wf_core::event::{EventBody, WorkforceRenamed};
-use wf_core::identity::{Role, Signed};
+use wf_core::identity::Signed;
 use wf_core::remedy::Remedy;
 
 use super::signed::author_signed;
@@ -21,15 +21,8 @@ pub(super) fn rename(json: bool, name: &str, workspace: &mut Workspace) -> anyho
             Remedy::run("ask its owner to run it", "wf rename"),
         ));
     }
-    let role = workspace
-        .state()
-        .member(&workspace.principal())
-        .map(|member| member.role);
-    match role {
-        Some(Role::Owner) => {}
-        Some(Role::Member) | None => {
-            bail!("only an owner renames the workforce, and you are not one")
-        }
+    if !workspace.state().is_owner(&workspace.principal()) {
+        bail!("only an owner renames the workforce, and you are not one");
     }
     if workspace.state().name() == Some(name) {
         return emit(

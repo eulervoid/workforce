@@ -118,8 +118,8 @@ the task's activity and under its transcript in the dashboard.
 ## Adding a member
 
 A device invite adds a machine of yours. A member invite adds another person, a principal of their
-own, with the handle you give them and their first machine. Only an owner invites a member, from a
-machine that holds the owner's principal key.
+own, with the handle you give them and their first machine. Only the founder or an [owner](#owners) invites
+a member, from a machine that holds their principal key.
 
 Before you invite someone, know what they can read. Members trust each other, so everything in the
 workforce is open to every member, from the first task on:
@@ -302,12 +302,38 @@ stops the session after its current turn.
 wf device list                   # name, principal, hardware, sessions, last seen or gone, flags
 wf device edit --name desktop    # what this machine says about itself
 wf members                       # members with their keys, roles and machines, and flags
+wf owner add @bob                # the founder: make a member an owner
+wf owner remove @bob             # the founder: take that back
 wf rename "acme labs"            # owners: give the workforce another name
 ```
 
 A rename keeps the workforce's id, tasks, bundles, members and devices; every machine shows the new name once
 it has synced. Only an owner renames, and not from inside an agent session. Of two renames made at
 the same time on different machines, the later one wins everywhere.
+
+### Owners
+
+Whoever ran `wf init` is the founder. While they are away nobody else can invite members, set the
+policy or rename the workforce, unless they made another member an owner:
+
+| | member | owner | founder |
+|---|---|---|---|
+| tasks, comments, sessions, reviews, their own agents and machines | yes | yes | yes |
+| set the policy, rename the workforce, invite members | | yes | yes |
+| add and remove owners | | | yes |
+
+`wf owner add` and `wf owner remove` need the founder's principal key and do not work from inside an
+agent session. Each machine knows of the change once it has synced; `wf members` shows the roles.
+
+An owner you remove stays a member, and their tasks, comments and sessions stay as they are. What they
+did as an owner counts if the machine you removed them on had already synced it. The rest does not
+count on any machine, whatever its clock said: a policy, a new name, or a member they invited, with all
+that member wrote. So run `wf sync` first, unless you remove them because you do not trust what they
+did. An invite of theirs that you had synced can still be used until it expires.
+
+If you add and remove the same owner from two machines that have not synced, the removal wins. There
+is no way to hand over the founder's place; a [fork](#losing-a-machine-fork) has a founder of its own,
+and starts without other owners.
 
 ## The daemon
 

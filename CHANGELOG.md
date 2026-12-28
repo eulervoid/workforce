@@ -37,6 +37,9 @@ The first release, 0.1. wf runs on macOS and Linux.
 - **The stats in the dashboard**: the Agents tab opens with the summary of `wf stats` and compares the
   agents with the same figures and bars; the detail of an agent and `wf agent show` list what its
   sessions used in the same look: [dashboard.md](docs/guide/dashboard.md#tabs).
+- **More owners**: the founder makes a member an owner with `wf owner add @bob`, who then sets the
+  policy, renames the workforce and invites members too, and takes it back with `wf owner remove @bob`:
+  [machines.md](docs/guide/machines.md#owners).
 - **Unstaffed tasks**: an open task that requires what no agent offers reads `unstaffed` instead of
   `ready`, and `wf task show`, `wf status` and the dashboard say what is missing:
   [tasks.md](docs/guide/tasks.md#dependencies).
@@ -51,6 +54,8 @@ The first release, 0.1. wf runs on macOS and Linux.
   is `wf stats tasks`. In `--json` (schema 18) fields that only ever hold tasks say so: `task` for
   `item` in sessions and search results, `tasks` for `items` in groups and stats, `ready_tasks` for
   `ready_items` in the status.
+- `wf members` and `wf status` call whoever ran `wf init` the `founder`, also in `--json` (schema 19),
+  where they said `owner`; an `owner` is now a member the founder made one.
 - A new task is a draft, also in a bundle: release it with `wf task open`, or add it with
   `wf task add --open`. `wf bundle open` does not release the drafts in it.
 - Invite codes start with `wfi2`: an open invite from before needs a new code.

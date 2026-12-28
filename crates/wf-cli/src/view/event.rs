@@ -304,6 +304,15 @@ pub fn describe(body: &EventBody) -> String {
         EventBody::DeviceRemoved(signed) => {
             format!("device {} removed", signed.statement.device.fmt_short())
         }
+        EventBody::OwnerAdded(signed) => {
+            format!("{} is an owner", signed.statement.principal.fmt_short())
+        }
+        EventBody::OwnerRemoved(signed) => {
+            format!(
+                "{} is no longer an owner",
+                signed.statement.principal.fmt_short()
+            )
+        }
         EventBody::Unknown { tag, .. } => {
             format!("unknown body {tag}")
         }
@@ -498,6 +507,8 @@ pub fn event_view(
         | EventBody::HoldPlaced(_)
         | EventBody::HoldLifted(_)
         | EventBody::DeviceRemoved(_)
+        | EventBody::OwnerAdded(_)
+        | EventBody::OwnerRemoved(_)
         | EventBody::Unknown { .. } => None,
     };
     EventView {

@@ -271,6 +271,32 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
         "{refused}"
     );
 
+    // The founder makes bob an owner: he renames the workforce and invites, until it is taken back.
+    let refused = bob.fail(&["owner", "add", "@bob"]).await;
+    assert!(refused.contains("only the founder"), "{refused}");
+    let added = ada.json(&["owner", "add", "@bob"]).await;
+    assert_eq!(added["message"], "@bob is an owner now");
+    assert!(added["event"].is_string(), "{added}");
+    let role_of_bob = |members: Value| bob_of(members).map(|member| member["role"].clone());
+    wait_for("bob hears that he is an owner", || async {
+        role_of_bob(bob.json(&["members"]).await) == Some("owner".into())
+    })
+    .await;
+    bob.json(&["rename", "bobs demo"]).await;
+    bob.json(&["invite", "member", "carol"]).await;
+    wait_for("the founder sees bob's name for the workforce", || async {
+        ada.json(&["status"]).await["name"] == "bobs demo"
+    })
+    .await;
+    ada.json(&["owner", "remove", "bob"]).await;
+    wait_for("bob hears that he is no owner any more", || async {
+        role_of_bob(bob.json(&["members"]).await) == Some("member".into())
+    })
+    .await;
+    let refused = bob.fail(&["rename", "mine"]).await;
+    assert!(refused.contains("only an owner renames"), "{refused}");
+    assert_eq!(ada.json(&["status"]).await["name"], "bobs demo");
+
     bob.json(&[
         "agent",
         "add",

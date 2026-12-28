@@ -15,7 +15,7 @@ const FIXTURE: &str = include_str!("golden_bodies.txt");
 
 /// Every tag of `mod tag`. A tag missing here is not covered; the test below fails for one that
 /// has no line.
-const ALL_TAGS: [u16; 34] = [
+const ALL_TAGS: [u16; 36] = [
     tag::GENESIS,
     tag::POLICY_SET,
     tag::AGENT_DEFINED,
@@ -50,6 +50,8 @@ const ALL_TAGS: [u16; 34] = [
     tag::HOLD_LIFTED,
     tag::DRAFT_READ,
     tag::DEVICE_REMOVED,
+    tag::OWNER_ADDED,
+    tag::OWNER_REMOVED,
 ];
 
 fn fixture_lines() -> Vec<(u16, Vec<u8>)> {
@@ -121,7 +123,7 @@ fn a_new_golden_event_comes_with_a_new_fold_version() {
     );
 }
 
-const GOLDEN_FIXTURE: (u32, &str) = (8, "nvwcshl5gpetvxinzmr767cslfjn6b4llxgegk3cakigkxap6qta");
+const GOLDEN_FIXTURE: (u32, &str) = (9, "zhfqbqi7i55areuljie465pecvtpqd43exu2t633fauiykawdx7a");
 
 fn bodies() -> Vec<EventBody> {
     let principal = PrincipalSigner::from_bytes(&[1; 32]).unwrap();
@@ -443,6 +445,23 @@ fn bodies() -> Vec<EventBody> {
             workforce,
             DeviceRemoved {
                 device: DeviceSigner::from_bytes(&[3; 32]).unwrap().key(),
+                written_by: device.key(),
+            },
+        )),
+        EventBody::OwnerAdded(signed_by(
+            &principal,
+            workforce,
+            OwnerAdded {
+                principal: PrincipalSigner::from_bytes(&[4; 32]).unwrap().key(),
+                hlc: Hlc::next_after(Hlc::ZERO, 1_000).unwrap(),
+            },
+        )),
+        EventBody::OwnerRemoved(signed_by(
+            &principal,
+            workforce,
+            OwnerRemoved {
+                principal: PrincipalSigner::from_bytes(&[4; 32]).unwrap().key(),
+                hlc: Hlc::next_after(Hlc::ZERO, 1_000).unwrap(),
                 written_by: device.key(),
             },
         )),

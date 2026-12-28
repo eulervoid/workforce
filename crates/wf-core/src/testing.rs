@@ -9,13 +9,16 @@ use crate::event::{
     AgentDefined, BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, CommentKind,
     Commented, DeviceBound, DeviceProfile, DeviceRemoved, DraftRead, Event, EventBody,
     EventBuilder, ForkAnnounced, ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated,
-    InviteKind, ItemRef, MemberAccepted, MemberJoined, MentionsRead, PolicySet, SessionEnded,
-    SessionStarted, SessionUsage, TaskCreated, TaskEdited, TaskLinked, TaskMoved, WorkforceRenamed,
+    InviteKind, ItemRef, MemberAccepted, MemberJoined, MentionsRead, OwnerAdded, OwnerRemoved,
+    PolicySet, SessionEnded, SessionStarted, SessionUsage, TaskCreated, TaskEdited, TaskLinked,
+    TaskMoved, WorkforceRenamed,
 };
+use crate::hlc::Hlc;
 use crate::hold::HoldScope;
 use crate::id::{BundleId, CommentId, EventId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{
-    Actor, AgentId, DeviceKey, DeviceSigner, InviteSigner, MemberSeed, PrincipalSigner, Signed,
+    Actor, AgentId, DeviceKey, DeviceSigner, InviteSigner, MemberSeed, PrincipalKey,
+    PrincipalSigner, Signed,
 };
 use crate::item::Priority;
 pub use crate::item::{BundleState, TaskState};
@@ -404,6 +407,133 @@ pub fn removal(
 ) -> EventBody {
     let statement = DeviceRemoved { device, written_by };
     EventBody::DeviceRemoved(Signed::sign(signer, Some(workforce), statement).unwrap())
+}
+
+/// The addition of `principal` as an owner, signed by `signer` for the event that `device` writes
+/// next on `state` at `now_ms`.
+pub fn owner_added(
+    state: &State,
+    device: DeviceKey,
+    signer: &PrincipalSigner,
+    now_ms: u64,
+    principal: PrincipalKey,
+) -> EventBody {
+    let hlc = next_hlc(state, device, signer, now_ms);
+    let statement = OwnerAdded { principal, hlc };
+    EventBody::OwnerAdded(Signed::sign(signer, state.workforce_id(), statement).unwrap())
+}
+
+/// The removal of `principal` from the owners, as [`owner_added`] makes the addition.
+pub fn owner_removed(
+    state: &State,
+    device: DeviceKey,
+    signer: &PrincipalSigner,
+    now_ms: u64,
+    principal: PrincipalKey,
+) -> EventBody {
+    let statement = OwnerRemoved {
+        principal,
+        hlc: next_hlc(state, device, signer, now_ms),
+        written_by: device,
+    };
+    EventBody::OwnerRemoved(Signed::sign(signer, state.workforce_id(), statement).unwrap())
+}
+
+/// A rename signed by `signer`, as [`owner_added`] makes the addition of an owner.
+pub fn renamed_by(
+    state: &State,
+    device: DeviceKey,
+    signer: &PrincipalSigner,
+    now_ms: u64,
+    name: &str,
+) -> EventBody {
+    let statement = WorkforceRenamed {
+        name: name.into(),
+        hlc: next_hlc(state, device, signer, now_ms),
+    };
+    EventBody::WorkforceRenamed(Signed::sign(signer, state.workforce_id(), statement).unwrap())
+}
+
+/// An invite for a new member with `handle`, signed by `signer`, and its secret, made from `seed`.
+pub fn member_invited_by(
+    state: &State,
+    signer: &PrincipalSigner,
+    handle: &str,
+    seed: [u8; 32],
+) -> (EventBody, InviteSigner) {
+    let kind = InviteKind::Member {
+        handle: Handle::new(handle).unwrap(),
+    };
+    invited_by(state, signer, kind, seed)
+}
+
+/// An invite for another device of `signer`, and its secret, made from `seed`.
+pub fn device_invited_by(
+    state: &State,
+    signer: &PrincipalSigner,
+    seed: [u8; 32],
+) -> (EventBody, InviteSigner) {
+    invited_by(state, signer, InviteKind::Device, seed)
+}
+
+fn invited_by(
+    state: &State,
+    signer: &PrincipalSigner,
+    kind: InviteKind,
+    seed: [u8; 32],
+) -> (EventBody, InviteSigner) {
+    let secret = InviteSigner::generate(seed);
+    let statement = InviteCreated {
+        kind,
+        invite: secret.key(),
+        expires_ms: 99_000,
+    };
+    let signed = Signed::sign(signer, state.workforce_id(), statement).unwrap();
+    (EventBody::InviteCreated(signed), secret)
+}
+
+/// The first event of `joiner`, which redeems a device invite of `principal`.
+pub fn bound_by(
+    state: &State,
+    joiner: &DeviceSigner,
+    principal: &PrincipalSigner,
+    invite: &Event,
+    secret: &InviteSigner,
+    now_ms: u64,
+) -> Event {
+    let workforce = state.workforce_id().expect("state has a genesis");
+    let bound = DeviceBound {
+        invite: invite.id(),
+        proof: secret.prove(workforce, invite.id(), joiner.key()).unwrap(),
+    };
+    state
+        .builder(joiner.key(), Actor::Principal(principal.key()), now_ms)
+        .unwrap()
+        .depending_on(invite.id())
+        .sign(joiner, EventBody::DeviceBound(bound))
+        .unwrap()
+}
+
+/// A policy signed by `signer`, as [`owner_added`] makes the addition of an owner.
+pub fn policy_set_by(
+    state: &State,
+    device: DeviceKey,
+    signer: &PrincipalSigner,
+    now_ms: u64,
+    source: &str,
+) -> EventBody {
+    let statement = PolicySet {
+        policy: source.into(),
+        hlc: next_hlc(state, device, signer, now_ms),
+    };
+    EventBody::PolicySet(Signed::sign(signer, state.workforce_id(), statement).unwrap())
+}
+
+fn next_hlc(state: &State, device: DeviceKey, signer: &PrincipalSigner, now_ms: u64) -> Hlc {
+    state
+        .builder(device, Actor::Principal(signer.key()), now_ms)
+        .expect("state has a genesis")
+        .hlc()
 }
 
 pub fn create(title: &str) -> EventBody {
@@ -1209,6 +1339,27 @@ pub fn golden_state() -> State {
         .unwrap();
     state.receive(joined, Trust::Untrusted).unwrap();
     assert!(!state.is_outdated(), "what is void came after the removal");
+
+    // The new member is an owner for a while, and renames the workforce once more before they
+    // hear that they no longer are. Another one is an owner still.
+    let founders = fixture.devices[0].key();
+    for (now_ms, principal) in [(8_009, new_member.key()), (8_010, fixture.member.key())] {
+        let body = owner_added(&state, founders, &fork_founder, now_ms, principal);
+        act(&mut state, 0, now_ms, body);
+    }
+    let body = renamed_by(&state, member_device.key(), &new_member, 8_012, "Void name");
+    let void_rename = state
+        .builder(
+            member_device.key(),
+            Actor::Principal(new_member.key()),
+            8_012,
+        )
+        .unwrap()
+        .sign(&member_device, body)
+        .unwrap();
+    let body = owner_removed(&state, founders, &fork_founder, 8_011, new_member.key());
+    act(&mut state, 0, 8_011, body);
+    state.receive(void_rename, Trust::Untrusted).unwrap();
     state
 }
 
@@ -1269,6 +1420,7 @@ pub fn toml_examples(guide: &str) -> Vec<(usize, String)> {
 
 #[cfg(test)]
 mod tests {
+    use crate::identity::Role;
     use crate::state::{ForkState, Joined};
 
     use super::*;
@@ -1300,6 +1452,12 @@ mod tests {
         assert!(state.refused_events().next().is_some());
         assert!(!state.removals().is_empty());
         assert!(state.void_events().count() > 1);
+        assert_ne!(state.name(), Some("Void name"));
+        assert!(
+            state
+                .members()
+                .any(|(_, member)| member.role == Role::Owner)
+        );
         assert!(!state.void_in_history.is_empty());
         let void = &workforce.void;
         assert!(!void.tasks.is_empty() && !void.bundles.is_empty());

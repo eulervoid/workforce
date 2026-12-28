@@ -631,6 +631,36 @@ pub struct DeviceRemoved {
     pub written_by: DeviceKey,
 }
 
+/// Makes a member an owner. Signed by the founder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerAdded {
+    pub principal: PrincipalKey,
+    /// The `hlc` of the event that carries this, so that an old addition cannot give the role
+    /// again after it was taken back.
+    pub hlc: Hlc,
+}
+
+/// Takes the role of an owner back; the principal stays a member. What they wrote as an owner
+/// counts only as far as it is in the causal past of this event; the rest is void (SPEC §6, Void
+/// events). Signed by the founder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerRemoved {
+    pub principal: PrincipalKey,
+    /// The `hlc` of the event that carries this, so that an old removal cannot take the role
+    /// again after it was given back.
+    pub hlc: Hlc,
+    /// The device that writes the event, for the reason [`DeviceRemoved::written_by`] gives.
+    pub written_by: DeviceKey,
+}
+
+/// A statement that only an owner makes, as [`EventBody::signed_as_owner`] finds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignedAsOwner {
+    pub signer: PrincipalKey,
+    /// What the owner does with it, such as `renames the workforce`.
+    pub does: &'static str,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventBody {
     Genesis(Signed<Genesis>),
@@ -667,6 +697,8 @@ pub enum EventBody {
     HoldLifted(HoldLifted),
     DraftRead(DraftRead),
     DeviceRemoved(Signed<DeviceRemoved>),
+    OwnerAdded(Signed<OwnerAdded>),
+    OwnerRemoved(Signed<OwnerRemoved>),
     /// A body from a newer peer: its tag is not known here, or its payload does not decode, as with
     /// a variant this version lacks. Stored and relayed byte for byte, ignored by the fold.
     Unknown {
@@ -712,6 +744,8 @@ mod tag {
     pub const HOLD_LIFTED: u16 = 32;
     pub const DRAFT_READ: u16 = 33;
     pub const DEVICE_REMOVED: u16 = 34;
+    pub const OWNER_ADDED: u16 = 35;
+    pub const OWNER_REMOVED: u16 = 36;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -759,6 +793,8 @@ impl EventBody {
             EventBody::HoldLifted(_) => "HoldLifted",
             EventBody::DraftRead(_) => "DraftRead",
             EventBody::DeviceRemoved(_) => "DeviceRemoved",
+            EventBody::OwnerAdded(_) => "OwnerAdded",
+            EventBody::OwnerRemoved(_) => "OwnerRemoved",
             EventBody::Unknown { .. } => "Unknown",
         }
     }
@@ -800,6 +836,8 @@ impl EventBody {
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::DeviceRemoved(_)
+            | EventBody::OwnerAdded(_)
+            | EventBody::OwnerRemoved(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -809,6 +847,8 @@ impl EventBody {
         match self {
             EventBody::PolicySet(signed) => Some(signed.statement.hlc),
             EventBody::WorkforceRenamed(signed) => Some(signed.statement.hlc),
+            EventBody::OwnerAdded(signed) => Some(signed.statement.hlc),
+            EventBody::OwnerRemoved(signed) => Some(signed.statement.hlc),
             EventBody::Genesis(_)
             | EventBody::AgentDefined(_)
             | EventBody::AgentRemoved(_)
@@ -841,6 +881,54 @@ impl EventBody {
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::DeviceRemoved(_)
+            | EventBody::Unknown { .. } => None,
+        }
+    }
+
+    /// The statement in the body if only an owner makes it, whatever it is about. A
+    /// `DeviceRemoved` is not one: a member removes their own devices.
+    pub fn signed_as_owner(&self) -> Option<SignedAsOwner> {
+        let by = |signer, does| Some(SignedAsOwner { signer, does });
+        match self {
+            EventBody::PolicySet(signed) => by(signed.signer, "sets the policy"),
+            EventBody::WorkforceRenamed(signed) => by(signed.signer, "renames the workforce"),
+            EventBody::ForkAnnounced(signed) => by(signed.signer, "announces a fork"),
+            EventBody::InviteCreated(signed) => match signed.statement.kind {
+                InviteKind::Member { .. } => by(signed.signer, "invites a member"),
+                InviteKind::Device => None,
+            },
+            EventBody::Genesis(_)
+            | EventBody::AgentDefined(_)
+            | EventBody::AgentRemoved(_)
+            | EventBody::DeviceBound(_)
+            | EventBody::DeviceProfile(_)
+            | EventBody::TaskCreated(_)
+            | EventBody::TaskEdited(_)
+            | EventBody::TaskMoved(_)
+            | EventBody::TaskLinked(_)
+            | EventBody::ItemArchived(_)
+            | EventBody::ItemUnarchived(_)
+            | EventBody::Commented(_)
+            | EventBody::SessionStarted(_)
+            | EventBody::SessionEnded(_)
+            | EventBody::Reviewed(_)
+            | EventBody::Merged(_)
+            | EventBody::TargetMoved(_)
+            | EventBody::MergeClaimed(_)
+            | EventBody::CheckRun(_)
+            | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
+            | EventBody::MentionsRead(_)
+            | EventBody::DraftRead(_)
+            | EventBody::MemberJoined(_)
+            | EventBody::BundleCreated(_)
+            | EventBody::BundleEdited(_)
+            | EventBody::BundleMoved(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_)
+            | EventBody::DeviceRemoved(_)
+            | EventBody::OwnerAdded(_)
+            | EventBody::OwnerRemoved(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -886,6 +974,8 @@ impl EventBody {
             EventBody::HoldLifted(body) => body.serialize(serializer),
             EventBody::DraftRead(body) => body.serialize(serializer),
             EventBody::DeviceRemoved(body) => body.serialize(serializer),
+            EventBody::OwnerAdded(body) => body.serialize(serializer),
+            EventBody::OwnerRemoved(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -926,6 +1016,8 @@ impl EventBody {
             EventBody::HoldLifted(body) => (tag::HOLD_LIFTED, encoding::encode(body)?),
             EventBody::DraftRead(body) => (tag::DRAFT_READ, encoding::encode(body)?),
             EventBody::DeviceRemoved(body) => (tag::DEVICE_REMOVED, encoding::encode(body)?),
+            EventBody::OwnerAdded(body) => (tag::OWNER_ADDED, encoding::encode(body)?),
+            EventBody::OwnerRemoved(body) => (tag::OWNER_REMOVED, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -980,6 +1072,8 @@ impl EventBody {
             tag::HOLD_LIFTED => EventBody::HoldLifted(encoding::decode(payload)?),
             tag::DRAFT_READ => EventBody::DraftRead(encoding::decode(payload)?),
             tag::DEVICE_REMOVED => EventBody::DeviceRemoved(encoding::decode(payload)?),
+            tag::OWNER_ADDED => EventBody::OwnerAdded(encoding::decode(payload)?),
+            tag::OWNER_REMOVED => EventBody::OwnerRemoved(encoding::decode(payload)?),
             _ => return Ok(None),
         }))
     }

@@ -804,6 +804,23 @@ pub(super) fn now_lines(app: &App, Size { width, .. }: Size) -> ListText {
             list.push(device_line(device, names, snapshot.now_ms));
         }
     }
+    if !snapshot.members.is_empty() {
+        list.push(Line::default());
+        list.push(section("MEMBERS"));
+        let labels = snapshot
+            .members
+            .iter()
+            .map(|member| textwrap::core::display_width(&member.label))
+            .max()
+            .unwrap_or(0);
+        for member in &snapshot.members {
+            let padding = labels.saturating_sub(textwrap::core::display_width(&member.label));
+            list.push(Line::from(vec![
+                Span::raw(format!(" {}{}  ", member.label, " ".repeat(padding))),
+                Span::raw(member.role.name()).themed(theme::text_dimmed()),
+            ]));
+        }
+    }
     list
 }
 
