@@ -214,6 +214,7 @@ fn texts(body: &mut EventBody) -> Vec<&mut String> {
         | EventBody::SessionTime(_)
         | EventBody::CheckRun(_)
         | EventBody::HoldLifted(_)
+        | EventBody::DeviceRemoved(_)
         | EventBody::BundleMoved(_)
         | EventBody::Unknown { .. } => Vec::new(),
     }

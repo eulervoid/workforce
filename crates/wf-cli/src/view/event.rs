@@ -301,6 +301,9 @@ pub fn describe(body: &EventBody) -> String {
             }
         }
         EventBody::HoldLifted(lifted) => format!("hold {} lifted", lifted.hold.short()),
+        EventBody::DeviceRemoved(signed) => {
+            format!("device {} removed", signed.statement.device.fmt_short())
+        }
         EventBody::Unknown { tag, .. } => {
             format!("unknown body {tag}")
         }
@@ -494,6 +497,7 @@ pub fn event_view(
         | EventBody::DraftRead(_)
         | EventBody::HoldPlaced(_)
         | EventBody::HoldLifted(_)
+        | EventBody::DeviceRemoved(_)
         | EventBody::Unknown { .. } => None,
     };
     EventView {
