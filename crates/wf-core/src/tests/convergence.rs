@@ -134,7 +134,9 @@ impl Simulation {
             .collect();
         let writer = writers[usize::from(second) % writers.len()].clone();
         let principals = [&self.fixture.founder, &self.fixture.member];
-        let principal = state.principal_of(&writer.key()).unwrap();
+        // Not `principal_of`: a device bound to two writes as the one its feed began with.
+        let head = state.feeds().get(&writer.key()).map(|feed| feed.head().id);
+        let principal = (state.index().principal_after(writer.key(), head)).unwrap();
         let signer = principals
             .into_iter()
             .chain(&self.newcomers)
@@ -569,10 +571,20 @@ impl Simulation {
             }
             (19, _) => {
                 // Devices redeem invites on whichever replica knows them: concurrently, one
-                // device may be bound twice, one invite may bind two devices, and one principal
+                // device may be bound twice, also to two principals, one invite may bind two devices, and one principal
                 // may join twice or two principals with one handle.
                 let now_ms = self.next_millisecond();
-                let joiner = &self.joiners[usize::from(first) % self.joiners.len()];
+                let is_bound_on = |replica: &State, joiner: &DeviceSigner| {
+                    let workforce = replica.workforce.as_ref().unwrap();
+                    workforce.admitted_principal_of(&joiner.key()).is_some()
+                };
+                // Rather one that joined where this replica has not heard of it yet.
+                let joined_elsewhere = self.joiners.iter().find(|joiner| {
+                    !is_bound_on(&self.replicas[device], joiner)
+                        && (self.replicas.iter()).any(|replica| is_bound_on(replica, joiner))
+                });
+                let joiner = joined_elsewhere
+                    .unwrap_or(&self.joiners[usize::from(first) % self.joiners.len()]);
                 let known: Vec<_> = self
                     .invites
                     .iter()
@@ -580,7 +592,7 @@ impl Simulation {
                     .collect();
                 // Nobody joins twice, not even after a join that is void.
                 let workforce = self.replicas[device].workforce.as_ref().unwrap();
-                if known.is_empty() || workforce.admitted_principal_of(&joiner.key()).is_some() {
+                if known.is_empty() || is_bound_on(&self.replicas[device], joiner) {
                     return;
                 }
                 let (invite, secret) = known[usize::from(second) % known.len()];
@@ -588,19 +600,6 @@ impl Simulation {
                     unreachable!("an invite is an `InviteCreated`")
                 };
                 let newcomer = &self.newcomers[usize::from(first / 4) % self.newcomers.len()];
-                let principal = match &signed.statement.kind {
-                    InviteKind::Device => signed.signer,
-                    InviteKind::Member { .. } => newcomer.key(),
-                };
-                // One key bound to two principals does not converge yet (task #uwwemp).
-                let bound_to_another = self.replicas.iter().any(|replica| {
-                    let workforce = replica.workforce.as_ref().unwrap();
-                    (workforce.admitted_principal_of(&joiner.key()))
-                        .is_some_and(|bound_to| bound_to != principal)
-                });
-                if bound_to_another {
-                    return;
-                }
                 let replica = &self.replicas[device];
                 let redeemed = match &signed.statement.kind {
                     InviteKind::Device => {
@@ -935,6 +934,7 @@ proptest! {
 
 /// Over many generated histories: devices are removed, at the same time as well, what they wrote is
 /// void, and so is what others joined to write and what was written as an owner without the role.
+/// Devices bound to two principals write as the one that is not theirs by the earliest binding.
 #[test]
 fn the_generator_exercises_removals() {
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;
@@ -946,7 +946,7 @@ fn the_generator_exercises_removals() {
     };
     let (mut void, mut void_removals, mut mutual, mut joined_void, mut equivocated) =
         (0, 0, 0, 0, 0);
-    let (mut as_owner, mut out_of_role) = (0, 0);
+    let (mut as_owner, mut out_of_role, mut as_later_bound) = (0, 0, 0);
     for _ in 0..200 {
         let mut some = |count: usize| -> Vec<Operation> {
             (0..count)
@@ -967,6 +967,13 @@ fn the_generator_exercises_removals() {
             .filter(|statement| statement.signer != founder)
             .count()
             - without_role;
+        as_later_bound += (simulation.authored.iter())
+            .filter(|event| event.content.seq > 1)
+            .filter(|event| {
+                (state.principal_of(&event.content.author))
+                    .is_some_and(|principal| principal != event.content.actor.principal())
+            })
+            .count();
         void_removals += simulation
             .authored
             .iter()
@@ -994,14 +1001,15 @@ fn the_generator_exercises_removals() {
             joined_void,
             equivocated,
             as_owner,
-            out_of_role
+            out_of_role,
+            as_later_bound
         ]
         .iter()
         .all(|count| *count > 3),
         "{void} void events, {void_removals} void removals, {mutual} histories with devices that \
          removed each other, {joined_void} devices joined after a removal, {equivocated} removed \
          devices with an equivocated feed, {as_owner} acts of owners, {out_of_role} of who was \
-         none"
+         none, {as_later_bound} events of devices as whom a later binding made them"
     );
 }
 
