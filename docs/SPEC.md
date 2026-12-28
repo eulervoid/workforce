@@ -3012,8 +3012,8 @@ mDNS for LAN-only use.
 ### Removing
 
 `wf device remove <device>` writes the `DeviceRemoved` of section 5, on a machine with the principal
-key. It refuses the machine it runs on, one of another member unless an owner asks, and one that is
-removed already.
+key. It refuses the machine it runs on, one the caller may not remove (section 5), and one that is removed
+already.
 
 1. It syncs with every device it reaches, the one to be removed too: what the removal has seen of its
    work counts, and the rest is void.
@@ -3085,7 +3085,7 @@ the dashboard list it last, as removed, by whom, and how many of its events are 
 * **A removed device is refused on every protocol**, sync, git, query and join, by each device that
   knows of the removal, and its gossip announcements are dropped. A join answers so; the others close the connection with code
   410 and the signed `DeviceRemoved` as the reason, since the removed device can no longer learn of
-  it from the log. It checks the signature, that its principal or an owner signed it, and that its
+  it from the log. It checks the signature, that its principal or an owner it knows of signed it, and that its
   own log does not hold that removal as void, and then keeps it in `<wf>/removal`. From then on it
   stops its sessions, starts none and dials nobody by itself; `wf status` there says who removed it,
   and `wf sync` asks once more. What is on its disk stays. No device dials a removed one. A device that has not heard of the removal

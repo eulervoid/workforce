@@ -89,15 +89,15 @@ fn key_warning(
     let handle = &member.handle;
     let is_own = state.principal_of(&own) == Some(principal);
     let (whose, then) = match (is_own, member.role) {
-        (true, Role::Owner) => (
+        (true, Role::Founder) => (
             "your principal key".to_string(),
             "fork the workforce with a new one: `wf fork --new-principal`".to_string(),
         ),
-        (true, Role::Member) => (
+        (true, Role::Owner | Role::Member) => (
             "your principal key".to_string(),
-            format!("ask an owner to leave the key out: `wf fork --exclude @{handle}`"),
+            format!("ask the founder to leave the key out: `wf fork --exclude @{handle}`"),
         ),
-        (false, Role::Owner | Role::Member) => (
+        (false, Role::Founder | Role::Owner | Role::Member) => (
             format!("the principal key of @{handle}"),
             format!("leave the key out: `wf fork --exclude @{handle}`"),
         ),

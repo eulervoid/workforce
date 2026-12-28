@@ -583,8 +583,8 @@ impl State {
         let Some(workforce) = self.workforce_id() else {
             return false;
         };
-        let may_remove = self.principal_of(&device) == Some(signed.signer)
-            || self.is_owner(&signed.signer);
+        let may_remove =
+            self.principal_of(&device) == Some(signed.signer) || self.is_owner(&signed.signer);
         let is_void = !self.is_removed(device)
             && (self.index.removals.values()).any(|applied| applied.removal.signed == *signed);
         signed.statement.device == device

@@ -320,6 +320,7 @@ policy or rename the workforce, unless they made another member an owner:
 |---|---|---|---|
 | tasks, comments, sessions, reviews, their own agents and machines | yes | yes | yes |
 | set the policy, rename the workforce, invite members | | yes | yes |
+| remove machines of other members | | of those who are no owners | yes |
 | add and remove owners | | | yes |
 
 `wf owner add` and `wf owner remove` need the founder's principal key and do not work from inside an
@@ -386,7 +387,8 @@ When a machine was lost, sold or replaced, remove it from another one that has y
 wf device remove vm              # by its name or the start of its key, as `wf device list` shows them
 ```
 
-You remove your own machines, and an owner those of any member. The command first syncs with every
+You remove your own machines, an [owner](#owners) also those of members who are no owners, and the founder
+anyone's. The command first syncs with every
 machine it reaches, says what will happen and which machines it did not reach, and asks before it
 goes on; in a script or with `--json` it does not ask. Then:
 

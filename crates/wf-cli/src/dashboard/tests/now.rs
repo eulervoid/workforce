@@ -967,6 +967,7 @@ fn the_now_tab_lists_the_members_with_their_roles_once_there_are_several() {
     let graph = state.dependency_graph();
     let inbox = state.inbox(fixture.founder.key());
     let sources = Sources {
+        removed_by: None,
         state: &state,
         graph: &graph,
         inbox: &inbox,
