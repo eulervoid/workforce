@@ -164,10 +164,10 @@ invite, and not per item, session or member. What is not of the workforce stays 
 keys, the machine config, and the branches of a principal's own checkout.
 
 * **Principal key** (ed25519): signs authority statements (genesis, policy, invites, joining as a
-  member, fork announcements). One per member of a workforce, at `<wf>/principal.key` on the devices
+  member, removals of devices, fork announcements). One per member of a workforce, at `<wf>/principal.key` on the devices
   of that member that have it: `wf init` generates the founder's, `wf join` with a member invite the
   new member's, `wf fork` copies it or, with `--new-principal`, makes a new one. A device joined with
-  a device invite never has it, so it cannot invite, set policy or fork. *Planned:* a key provider (OS keychain, 1Password, ssh-agent) behind
+  a device invite never has it, so it cannot invite, remove a device, set policy or fork. *Planned:* a key provider (OS keychain, 1Password, ssh-agent) behind
   the one function that loads it.
 * **Device key** (ed25519): one per machine, never copied. Signs every event and is the iroh
   `EndpointId`.
@@ -215,8 +215,8 @@ Without a daemon the CLI opens the store itself and takes the actor from `WF_SES
 
 | Role | Can do |
 |---|---|
-| `owner` | everything, including policy, the workforce's name, member invites and fork announcements |
-| `member` | items, comments, sessions, reviews, invites of their own devices |
+| `owner` | everything, including policy, the workforce's name, member invites, removing the devices of any member and fork announcements |
+| `member` | items, comments, sessions, reviews, inviting and removing their own devices |
 
 The founder (named in genesis) is the only owner. Membership comes from genesis seeds and from member
 invites (`MemberJoined`, section 14); devices are added by binding (section 14). Agents act for their principal with a member's rights, minus
@@ -224,7 +224,7 @@ invites (`MemberJoined`, section 14); devices are added by binding (section 14).
 they hold against an agent in its sandbox, though not against members. An agent cannot:
 
 * write authority or configuration: `Genesis`, `PolicySet`, `WorkforceRenamed`, `InviteCreated`,
-  `DeviceBound`, `MemberJoined`, `DeviceProfile`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so
+  `DeviceBound`, `MemberJoined`, `DeviceRemoved`, `DeviceProfile`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so
   it cannot raise its own autonomy, or how much its machine runs);
 * hold work back or let it go on (`HoldPlaced`, `HoldLifted`), move a bundle (`BundleMoved`) or create
   one that is not a draft, or mark mentions or a draft read (`MentionsRead`,
@@ -239,10 +239,41 @@ they hold against an agent in its sandbox, though not against members. An agent 
 
 A principal cannot `Escalate` (it decides instead).
 
-Membership only grows, so "was the author a member at a causally earlier point?" stays independent
-of arrival order. Members trust each other (stage 3): a member's guards are the agents' guards
+Membership only grows as far as admission is concerned, so "was the author a member at a causally
+earlier point?" stays independent of arrival order. Members trust each other (stage 3): a member's guards are the agents' guards
 above and the owner's rights, nothing per item or per member. **Planned:** more owners
 (`OwnerAdded`, `wf owner add|transfer`).
+
+### Removing a device
+
+A `DeviceRemoved` takes a device out of the workforce without a fork. A member removes their own
+devices, an owner those of any member, and no device removes itself. The devices that have not
+heard of it go on serving the removed one until they sync, and the removed one goes on writing. So
+what decides is not when a peer learns of the removal but what the removal had seen:
+
+**What the removed device wrote counts only if it is in the causal past of the removal. The rest is
+void** (section 6, Void events), whatever its clock says: a backdated event is not in the past of a
+removal that never saw it.
+
+* Of several removals of one device, an event has to be in the past of each.
+* An invite the removed device made can only be redeemed by a join in the past of the removal. A
+  later join is void, and with it all that the device that joined writes and whoever it invites;
+  otherwise an invite prepared in time would be a way back in. A device that knows of the removal
+  refuses the join (`Withdrawn`).
+* **A void removal removes nobody.** Since an owner removes the devices of members and never the
+  other way round, removals are in effect judged from the owner down.
+* **Removals that make each other void all count**, as when two devices of one principal remove each
+  other at the same time: neither came first, and both are removed. This holds for a circle of any
+  length. A third device that one of the two removed meanwhile is not part of the circle: that
+  removal is void. So is one by a device that had heard of its own removal.
+* Only what the removed device wrote is void, not what others wrote after it: `deps` name every head
+  an author had seen, so that would void nearly everyone's later work.
+
+A device with a copy of the principal key can sign removals and invites, so removing it is not
+enough: that still takes a fork (section 7). A removal cannot be undone, and a device whose join is
+void cannot join again: a join is the first event of a feed, and there is one device key per machine.
+A new member whose join was void needs a new principal key too, as admission still knows the old one
+as a member.
 
 ## 6. Event log
 
@@ -374,6 +405,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 31 | `HoldPlaced` | `scope` (`Workforce`, `Device(DeviceKey)`), `note: Option<String>` (section 9, Holds) |
 | 32 | `HoldLifted` | `hold: EventId`, the `HoldPlaced` it lifts |
 | 33 | `DraftRead` | `item`: a principal read the draft and leaves it one, for good (section 8). Admitted only from a principal, with `item` in the causal past of the event |
+| 34 | `DeviceRemoved` | `Signed<DeviceRemoved>`: `device`, and `written_by`, the device that writes the event (section 5, Removing a device). Without `written_by`, another device of the signer could write an old signed removal into an event with a smaller causal past, which makes more of what `device` wrote void |
 
 * `Signed<T>` = `statement`, `signer: PrincipalKey`, `signature`.
 * `MemberSeed` = `principal`, `handle`, `devices`, `previous: Vec<PrincipalKey>` (keys the member
@@ -405,8 +437,8 @@ trait. Debugging needs no SQL: `wf export | jq`.
 | `pending` | event id → event waiting for its parents |
 | `meta` | `format` → the store's format, a little-endian `u32`; `written_by` → the version of the wf that opened it last; `snapshot` → `(key, State, EventIndex)` |
 
-The `EventIndex` is what the state needs to admit more events: the `hlc`, parents and feed position
-of every applied event. It is not part of the encoded state, so the CLI, which only reads, is not
+The `EventIndex` is what the state needs to take in more events: the `hlc`, parents and feed position
+of every applied event, the joins, and what each removal of a device had seen. It is not part of the encoded state, so the CLI, which only reads, is not
 sent it. The snapshot is a cache, written every `max(256, events / 8)` events in the same
 transaction as the appends it covers. Its key is the snapshot format, the ref parser version, the
 fold version (bumped when wf learns a body or a variant, or changes a rule of admission or of the
@@ -495,7 +527,9 @@ principal (a `DeviceBound` as the author's first event, with its invite among it
 proof, binds it; a `MemberJoined` likewise, and makes its actor a member); an agent actor is a defined agent and its session belongs to that agent on that
 device; authority bodies carry a valid principal signature of the event's actor (an owner's for
 `PolicySet`, `WorkforceRenamed`, `ForkAnnounced` and a `Member` invite, a member's for a `Device`
-invite); a `MemberJoined` redeems a `Member` invite, and its `accepted` names that invite and the
+invite and a `DeviceRemoved`); a `DeviceRemoved` names its own author as `written_by` and another
+device as the one it removes, which is bound in the event's causal past, to the signer unless an
+owner signed; a `MemberJoined` redeems a `Member` invite, and its `accepted` names that invite and the
 author device and is signed by the actor's principal, which is not a member in the event's causal
 past; a `PolicySet`
 or `WorkforceRenamed` names the `hlc` of its own event, and a `WorkforceRenamed` a name that is not
@@ -567,6 +601,30 @@ a verdict records of the round limit. The fold keeps whatever a peer wrote.
 * Who marked an item read as a draft is a grow-only set of principals, one per `DraftRead`: two marks
   are the same as one, and they converge in any order.
 
+**Void events.** An event can be void: what a removed device wrote that the removal had not seen, and
+what came in by its invites after the removal (section 5, Removing a device).
+
+* **Admission does not ask.** A void event is admitted, stored and relayed as any other, so admission
+  stays independent of arrival order and gets no stricter. The fold leaves out what it says.
+* **What a void event created stays known to admission**: tasks, bundles, sessions, agents, invites,
+  bindings, joins and holds, beside the state, where no query shows them. Otherwise a comment that
+  another member wrote on a void task would be refused, and everything they write afterwards would
+  wait for good. Such a comment is admitted and has no effect. A dependency on a void task is no
+  dependency, and a task put into a void bundle is in none; a session that another device started on
+  a void task is kept, as it did run.
+* **What a removal had seen is worked out once**, when it is applied, as the position it had reached
+  in the feed of the device (one per branch of a feed that equivocated) and the joins by the
+  device's invites. What arrives later was not seen by it.
+* **Folding again.** A removal can arrive after events it makes void were folded. Then the state is
+  folded again from the log (`State::is_outdated`, `State::refold`), and the store writes a snapshot
+  of it. When nothing that was folded changes, the usual case, it is not. A removal that turns out
+  void has the same effect: what it had made void counts again.
+* **A fork** judges the history it takes in by the removals in it, so what was void in the parent is
+  not in the fork. A removal only concerns the workforce it was written in: a device that the fork
+  seeds again writes there as any other.
+* The state says which devices are removed, by whom and when, and which events are void
+  (`State::removals`, `State::void_events`).
+
 ### Planned: `seen` and compaction (M6)
 
 History matters most for recent and active items. Compaction lets a device drop old events without
@@ -582,6 +640,13 @@ folded state is a valid base for any later event, even one arriving months late.
   lacks is removed. A peer holding the covered events refolds and compares, flagging a mismatch
   (a flag, not admission: a joiner cannot check). Any device writes checkpoints for items quiet for
   the policy's `[compaction] after`; duplicates are harmless. Equivocating feeds are never covered.
+* **Checkpoints and void events.** A checkpoint must not carry what void events said, also when the
+  removal arrives after the checkpoint was written: folding again needs the covered events, which may
+  be gone by then. To be solved here, for example by a checkpoint that keeps apart what each device
+  wrote until every device has seen beyond it, or by one that is void itself when it covers a void
+  event, with the events kept until then. Removals, joins and invites are authority bodies, so they
+  are kept, but the position in the feed that a removal had seen must stay answerable below the
+  frontier.
 * **Frontier**: a version vector below which a device dropped events. It may rise when everything
   below is covered or kept: authority bodies, the newest checkpoint per item, uncovered events and
   unknown tags. A parent at or below the frontier counts as known; equivocation below it goes
@@ -595,7 +660,8 @@ folded state is a valid base for any later event, even one arriving months late.
 ## 7. Forking
 
 A fork is a **new genesis that points at a frozen point of the parent's history**
-(`forked_from: ForkPoint{workforce, heads}`). It replaces revocation and recovery keys in v1.
+(`forked_from: ForkPoint{workforce, heads}`). It replaces recovery keys in v1, and it is how a member
+or a stolen founder key is shut out; one device can be removed without it (section 5).
 
 * The genesis continues the forker's device feed (`seq` = its head + 1), and the fork point is the
   forker's current heads. The policy text is copied.
@@ -621,7 +687,7 @@ A fork is a **new genesis that points at a frozen point of the parent's history*
 * Principals the fork leaves out keep their handle on what they wrote (from the geneses, invites
   and joins of the history), unless a member of the fork has that handle: then they are shown by their
   short key, so that neither is taken for the other.
-* Excluded members and devices are absent from the new seeds, so their events are not admitted and
+* Excluded members and devices, and devices that were removed, are absent from the new seeds, so their events are not admitted and
   their sync connections are refused once they name the fork. A lost machine is excluded as a device;
   the forker cannot exclude itself.
 * `--new-principal` founds the fork with a fresh principal key, for when the lost machine held it;
