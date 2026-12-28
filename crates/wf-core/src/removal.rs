@@ -1,5 +1,6 @@
 //! Which events are void (SPEC §6, Void events): what a removed device wrote counts only as far as
-//! it is in the causal past of its removal.
+//! it is in the causal past of its removal, and what was written as an owner only as far as the
+//! role was held.
 //!
 //! Admission does not ask: a void event is admitted, stored and relayed as any other, and only the
 //! fold leaves out what it says. Everything here follows from the causal past of the removals, so
@@ -13,7 +14,7 @@ use crate::crdt::Stamp;
 use crate::event::{Event, EventBody};
 use crate::hold::HoldScope;
 use crate::id::{BundleId, EventId, SessionId, TaskId, WorkforceId};
-use crate::identity::{AgentId, DeviceKey, PrincipalKey, Role};
+use crate::identity::{AgentId, DeviceKey, PrincipalKey};
 use crate::session::Session;
 use crate::state::{
     Binding, EventIndex, FeedHead, Invite, Joined, Known, Neighbours, Origin, State, VoidSubjects,
@@ -32,15 +33,24 @@ pub struct Removal {
     pub stamp: Stamp,
 }
 
-/// The removals that count, and what is void because of them.
+/// What counts of the removals of devices and of the owner changes, and what is void because of
+/// them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Removals {
+pub(crate) struct Judgement {
+    /// The removals of devices that count.
     pub(crate) counting: BTreeMap<EventId, Removal>,
+    /// The owner changes that count.
+    owner_changes: BTreeSet<EventId>,
+    /// The owners beside the founder.
+    pub(crate) owners: BTreeSet<PrincipalKey>,
     /// The void events by their author. A device without any has no entry.
     pub(crate) void: BTreeMap<DeviceKey, BTreeSet<EventId>>,
+    /// Those of the void events that are only void as their author was no owner: what the author
+    /// writes after one of them is not void for that.
+    out_of_role: BTreeSet<EventId>,
 }
 
-impl Removals {
+impl Judgement {
     fn of(&self, device: DeviceKey) -> impl Iterator<Item = &Removal> {
         self.counting
             .values()
@@ -91,9 +101,19 @@ impl EventIndex {
         }
     }
 
-    /// Takes in what a recorded event says about who may write: a join, or a removal.
+    /// Takes in what a recorded event says about who may write: the seeds of the genesis, a join, a
+    /// removal, or what concerns owners.
     pub(crate) fn take_in(&mut self, event: &Event, id: EventId) {
         let content = &event.content;
+        if let EventBody::Genesis(signed) = &content.body {
+            let genesis = &signed.statement;
+            self.owners.founder = Some(genesis.founder.principal);
+            for seed in std::iter::once(&genesis.founder).chain(&genesis.members) {
+                let devices = seed.devices.iter();
+                self.seeded
+                    .extend(devices.map(|device| (*device, seed.principal)));
+            }
+        }
         if let Some(invite) = content.body.redeemed_invite() {
             let principal = content.actor.principal();
             self.joins
@@ -139,10 +159,29 @@ impl EventIndex {
                 },
             );
         }
+        self.take_in_owners(event, id);
+    }
+
+    /// Whose `device` is by the genesis and by its joins that `had_seen` names: more than one
+    /// principal only when its key was bound twice.
+    pub(crate) fn principals_of(
+        &self,
+        device: DeviceKey,
+        had_seen: impl Fn(EventId) -> bool,
+    ) -> BTreeSet<PrincipalKey> {
+        let joined = (self.joins.get(&device).into_iter().flatten())
+            .filter(|(join, _)| had_seen(**join))
+            .map(|(_, joined)| joined.principal);
+        self.seeded
+            .get(&device)
+            .copied()
+            .into_iter()
+            .chain(joined)
+            .collect()
     }
 
     /// The events of this workforce that `id` comes after.
-    fn causal_past(&self, id: EventId) -> BTreeSet<EventId> {
+    pub(crate) fn causal_past(&self, id: EventId) -> BTreeSet<EventId> {
         let mut past = BTreeSet::new();
         let mut waiting = vec![id];
         while let Some(event) = waiting.pop() {
@@ -221,21 +260,39 @@ impl EventIndex {
         }
     }
 
-    /// The removals that count. One that another cuts off is void as anything else its device
-    /// wrote, and removes nobody. But removals that cut each other off, as of two devices of one
-    /// principal that remove each other at the same time, all count: neither came first.
-    fn counting_removals(&self) -> BTreeSet<EventId> {
-        let cut_off_by: BTreeMap<EventId, BTreeSet<EventId>> = self
-            .removals
-            .keys()
+    /// Whether the author of `id`, or whoever invited them, came in by an invite in `void_acts`.
+    fn came_in_by(&self, void_acts: &BTreeSet<EventId>, id: EventId) -> bool {
+        std::iter::successors(self.join_before(id), |(_, join)| {
+            self.join_before(join.invite)
+        })
+        .any(|(_, join)| void_acts.contains(&join.invite))
+    }
+
+    fn is_cut_off_by_any(&self, removals: &BTreeSet<EventId>, id: EventId) -> bool {
+        (removals.iter()).any(|removal| self.cuts_off(&self.removals[removal], id))
+    }
+
+    /// The removals that count: those that are `settled`, and of the `candidates` those that none
+    /// cuts off. One that another cuts off is void as anything else its device wrote, and removes
+    /// nobody. But removals that cut each other off, as of two devices of one principal that remove
+    /// each other at the same time, all count: neither came first.
+    fn counting_removals(
+        &self,
+        settled: BTreeSet<EventId>,
+        candidates: impl Iterator<Item = EventId>,
+    ) -> BTreeSet<EventId> {
+        let mut undecided: BTreeSet<EventId> = candidates
+            .filter(|id| !self.is_cut_off_by_any(&settled, *id))
+            .collect();
+        let cut_off_by: BTreeMap<EventId, BTreeSet<EventId>> = undecided
+            .iter()
             .map(|id| {
-                let others = self.removals.iter().filter(|(other, _)| *other != id);
-                let cutting = others.filter(|(_, applied)| self.cuts_off(applied, *id));
-                (*id, cutting.map(|(other, _)| *other).collect())
+                let others = undecided.iter().filter(|other| *other != id);
+                let cutting = others.filter(|other| self.cuts_off(&self.removals[*other], *id));
+                (*id, cutting.copied().collect())
             })
             .collect();
-        let mut undecided: BTreeSet<EventId> = self.removals.keys().copied().collect();
-        let mut counting = BTreeSet::new();
+        let mut counting = settled;
         while !undecided.is_empty() {
             // Those that cut off a removal, or one that does, as far as they are undecided.
             let depends_on: BTreeMap<EventId, BTreeSet<EventId>> = undecided
@@ -264,15 +321,37 @@ impl EventIndex {
         counting
     }
 
-    /// Judges every removal and every event from scratch.
-    pub(crate) fn judge(&self) -> Removals {
-        let counting = self.counting_removals();
+    /// Judges every removal, every owner change and every event from scratch, from the founder
+    /// down: nobody else removes a device of the founder or changes who is an owner, so what the
+    /// founder removed is settled first, then who was an owner when, and then the rest.
+    pub(crate) fn judge(&self) -> Judgement {
+        let is_by_founder =
+            |id: &EventId| Some(self.removals[id].removal.by) == self.owners.founder;
+        let (by_founder, by_others): (Vec<EventId>, Vec<EventId>) =
+            self.removals.keys().partition(|id| is_by_founder(id));
+        let by_founder = self.counting_removals(BTreeSet::new(), by_founder.into_iter());
+        let owner_changes: BTreeSet<EventId> = (self.owners.changes())
+            .filter(|id| !self.is_cut_off_by_any(&by_founder, **id))
+            .copied()
+            .collect();
+        let void_acts: BTreeSet<EventId> = (self.owners.acts())
+            .filter(|id| self.owners.is_out_of_role(&owner_changes, **id))
+            .copied()
+            .collect();
+        let counting = self.counting_removals(
+            by_founder,
+            (by_others.into_iter())
+                .filter(|id| !void_acts.contains(id) && !self.came_in_by(&void_acts, *id)),
+        );
         let applied: Vec<&AppliedRemoval> = counting.iter().map(|id| &self.removals[id]).collect();
         let void_joins: BTreeSet<EventId> = self
             .joins
             .values()
             .flat_map(BTreeMap::keys)
-            .filter(|join| applied.iter().any(|applied| self.cuts_off(applied, **join)))
+            .filter(|join| {
+                applied.iter().any(|applied| self.cuts_off(applied, **join))
+                    || self.came_in_by(&void_acts, **join)
+            })
             .copied()
             .collect();
         let affected: BTreeSet<DeviceKey> = applied
@@ -311,31 +390,41 @@ impl EventIndex {
                     cut_off.insert(id);
                 }
             }
-            cut_off.retain(|id| !counting.contains(id));
+            cut_off.retain(|id| !counting.contains(id) && !owner_changes.contains(id));
             if !cut_off.is_empty() {
                 void.insert(device, cut_off);
             }
         }
-        Removals {
+        let mut out_of_role = BTreeSet::new();
+        for act in void_acts {
+            if void.entry(self.known[&act].author).or_default().insert(act) {
+                out_of_role.insert(act);
+            }
+        }
+        Judgement {
             counting: applied
                 .iter()
                 .map(|applied| (applied.removal.stamp.id, applied.removal))
                 .collect(),
+            owners: self.owners.owners(&owner_changes),
+            owner_changes,
             void,
+            out_of_role,
         }
     }
 
-    /// Whether an event that was just applied, and is no removal, is void under `removals`. No
-    /// removal had seen it, or it would have been applied before.
-    fn is_void_on_arrival(&self, removals: &Removals, event: &Event) -> bool {
-        if removals.counting.is_empty() {
+    /// Whether an event that was just applied, and changes nothing about who may write, comes from
+    /// a feed that is cut off under `judged`. No removal had seen it, or it would have been applied
+    /// before.
+    fn is_cut_off_on_arrival(&self, judged: &Judgement, event: &Event) -> bool {
+        if judged.counting.is_empty() && judged.void.is_empty() {
             return false;
         }
-        let is_removed = |device: DeviceKey| removals.of(device).next().is_some();
+        let is_removed = |device: DeviceKey| judged.of(device).next().is_some();
         let is_cut_off = |id: EventId| {
-            removals.is_void(&self.known[&id].author, &id)
-                || removals.counting.contains_key(&id)
-                    && (removals.counting.keys())
+            judged.is_void(&self.known[&id].author, &id)
+                || judged.counting.contains_key(&id)
+                    && (judged.counting.keys())
                         .any(|removal| self.cuts_off(&self.removals[removal], id))
         };
         let content = &event.content;
@@ -344,7 +433,8 @@ impl EventIndex {
                 Some(invite) => is_removed(self.known[&invite].author) || is_cut_off(invite),
                 None => content
                     .prev
-                    .is_some_and(|prev| self.is_own(&prev) && is_cut_off(prev)),
+                    .filter(|prev| self.is_own(prev) && !judged.out_of_role.contains(prev))
+                    .is_some_and(is_cut_off),
             }
     }
 }
@@ -357,7 +447,13 @@ pub(crate) fn void_in_history(history: &[(Stamp, Event)]) -> BTreeSet<EventId> {
     };
     let with_removals: BTreeSet<WorkforceId> = history
         .iter()
-        .filter(|(_, event)| matches!(event.content.body, EventBody::DeviceRemoved(_)))
+        .filter(|(_, event)| {
+            // An `OwnerAdded` makes nothing void.
+            matches!(
+                event.content.body,
+                EventBody::DeviceRemoved(_) | EventBody::OwnerRemoved(_)
+            )
+        })
         .map(|(stamp, event)| workforce_of(stamp, event))
         .collect();
     let mut void = BTreeSet::new();
@@ -375,31 +471,42 @@ pub(crate) fn void_in_history(history: &[(Stamp, Event)]) -> BTreeSet<EventId> {
 }
 
 impl State {
-    /// Judges an event of this workforce that was just recorded: whether it is void. A removal can
-    /// change what counts of the events folded before it, and the state is then outdated.
+    /// Judges an event of this workforce that was just recorded: whether it is void. A removal or an
+    /// owner change can change what counts of the events folded before it, and the state is then
+    /// outdated.
     pub(crate) fn judge_arrival(&mut self, event: &Event, id: EventId) -> bool {
-        if !matches!(event.content.body, EventBody::DeviceRemoved(_)) {
-            let void = self.index.is_void_on_arrival(&self.removals, event);
-            if void {
-                let of_author = self.removals.void.entry(event.content.author).or_default();
+        let changes_who_may_write = matches!(
+            event.content.body,
+            EventBody::DeviceRemoved(_) | EventBody::OwnerAdded(_) | EventBody::OwnerRemoved(_)
+        );
+        if !changes_who_may_write {
+            let judged = &mut self.judgement;
+            let cut_off = self.index.is_cut_off_on_arrival(judged, event);
+            let out_of_role =
+                !cut_off && (self.index.owners).is_out_of_role(&judged.owner_changes, id);
+            if out_of_role {
+                judged.out_of_role.insert(id);
+            }
+            if cut_off || out_of_role {
+                let of_author = judged.void.entry(event.content.author).or_default();
                 of_author.insert(id);
             }
-            return void;
+            return cut_off || out_of_role;
         }
         let judged = self.index.judge();
         let author = event.content.author;
         let void = judged.is_void(&author, &id);
-        let mut before = std::mem::replace(&mut self.removals, judged).void;
+        let mut before = std::mem::replace(&mut self.judgement, judged).void;
         if void {
             before.entry(author).or_default().insert(id);
         }
-        self.outdated |= before != self.removals.void;
+        self.outdated |= before != self.judgement.void;
         void
     }
 
     /// The removals of devices that count, in the order they were written.
     pub fn removals(&self) -> Vec<&Removal> {
-        let mut removals: Vec<&Removal> = self.removals.counting.values().collect();
+        let mut removals: Vec<&Removal> = self.judgement.counting.values().collect();
         removals.sort_by_key(|removal| removal.stamp);
         removals
     }
@@ -407,14 +514,16 @@ impl State {
     /// Who removed `device` and when, by the earliest of its removals. None while it is not
     /// removed.
     pub fn removal_of(&self, device: DeviceKey) -> Option<&Removal> {
-        self.removals.of(device).min_by_key(|removal| removal.stamp)
+        self.judgement
+            .of(device)
+            .min_by_key(|removal| removal.stamp)
     }
 
     /// The void events of each device that has any: those that a removed device wrote outside the
-    /// causal past of its removal, and all of a device that joined with an invite of a removed one
-    /// after its removal.
+    /// causal past of its removal, all of a device that joined with an invite of a removed one
+    /// after its removal or with a void invite, and what was written as an owner without the role.
     pub fn void_events(&self) -> impl Iterator<Item = (DeviceKey, &BTreeSet<EventId>)> {
-        self.removals
+        self.judgement
             .void
             .iter()
             .map(|(device, ids)| (*device, ids))
@@ -424,14 +533,14 @@ impl State {
     /// this version refuses it, or when it is about an item that only a void event created.
     pub fn counts(&self, event: &Event) -> bool {
         let nothing_left_out = self.refused.is_empty()
-            && self.removals.void.is_empty()
+            && self.judgement.void.is_empty()
             && self.void_in_history.is_empty();
         if nothing_left_out {
             return true;
         }
         let id = event.id();
         !self.refused.contains_key(&id)
-            && !self.removals.is_void(&event.content.author, &id)
+            && !self.judgement.is_void(&event.content.author, &id)
             && !self.void_in_history.contains(&id)
             && self
                 .item_of(event)
@@ -442,6 +551,12 @@ impl State {
     /// would be void.
     pub fn is_withdrawn(&self, invite: &Invite) -> bool {
         self.removal_of(invite.made_on).is_some()
+    }
+
+    /// Whether `invite` was made by a removed device or by who was no owner, and is void.
+    pub(crate) fn is_void_invite(&self, invite: &EventId) -> bool {
+        (self.workforce.as_ref())
+            .is_some_and(|workforce| workforce.void.invites.contains_key(invite))
     }
 }
 
@@ -481,10 +596,8 @@ impl Workforce {
             .map(|binding| binding.principal)
     }
 
-    pub(crate) fn admitted_role(&self, principal: &PrincipalKey) -> Option<Role> {
-        let joined_void = || self.void.members.contains_key(principal);
-        (self.members.get(principal).map(|member| member.role))
-            .or_else(|| joined_void().then_some(Role::Member))
+    pub(crate) fn admits_member(&self, principal: &PrincipalKey) -> bool {
+        self.members.contains_key(principal) || self.void.members.contains_key(principal)
     }
 
     /// The joins of a member who was not seeded by the genesis, void ones too.

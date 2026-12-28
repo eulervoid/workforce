@@ -8,9 +8,7 @@ use anyhow::{Context, anyhow, bail};
 use serde::Serialize;
 use wf_core::event::{Event, EventBody, ForkAnnounced, ForkPoint, Genesis};
 use wf_core::id::{EventId, WorkforceId};
-use wf_core::identity::{
-    Actor, DeviceKey, MemberSeed, PrincipalKey, PrincipalSigner, Role, Signed,
-};
+use wf_core::identity::{Actor, DeviceKey, MemberSeed, PrincipalKey, PrincipalSigner, Signed};
 use wf_core::remedy::{Remedy, Step};
 use wf_core::state::State;
 use wf_daemon::{PeerOutcome, PeerSync, StorageHandle, listen_from_now};
@@ -245,10 +243,7 @@ pub fn fork(
     make_repository(&workspace.data, parent, child, &state, cwd)?;
     workspace.create_fork(genesis_event)?;
 
-    let announce = !args.new_principal
-        && state
-            .member(&own_principal)
-            .is_some_and(|member| member.role == Role::Owner);
+    let announce = !args.new_principal && state.is_owner(&own_principal);
     if announce {
         workspace.author(EventBody::ForkAnnounced(Signed::sign(
             &signer,

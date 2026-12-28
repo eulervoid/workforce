@@ -284,13 +284,23 @@ impl InviteKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
+    /// Whom the genesis names: one per workforce, for good.
+    Founder,
+    /// A member the founder made an owner.
     Owner,
     Member,
 }
 
 impl Role {
+    /// Whether who has this role may do what needs the role `needed`.
+    pub fn includes(self, needed: Role) -> bool {
+        // From the role that may do most to the one that may do least.
+        self <= needed
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
+            Role::Founder => "founder",
             Role::Owner => "owner",
             Role::Member => "member",
         }

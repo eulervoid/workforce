@@ -42,8 +42,8 @@ impl State {
         }
     }
 
-    /// Whether a removal changed which of the events folded before it are void. The state still
-    /// takes in events, but is not to be read until [`State::refold`].
+    /// Whether a removal or an owner change made void, or no longer void, what was folded before it.
+    /// The state still takes in events, but is not to be read until [`State::refold`].
     pub fn is_outdated(&self) -> bool {
         self.outdated
     }
@@ -69,7 +69,7 @@ impl State {
             if self.refused.contains_key(&id) {
                 continue;
             }
-            if self.removals.is_void(&event.content.author, &id) {
+            if self.judgement.is_void(&event.content.author, &id) {
                 self.fold_void(event, id);
             } else {
                 self.fold_own(event, id);
@@ -130,7 +130,7 @@ impl State {
             let mut devices = BTreeMap::new();
             let mut aliases = BTreeMap::new();
             let genesis_binding = |principal| Binding { principal, stamp };
-            let seeds = std::iter::once((&genesis.founder, Role::Owner))
+            let seeds = std::iter::once((&genesis.founder, Role::Founder))
                 .chain(genesis.members.iter().map(|seed| (seed, Role::Member)));
             for (seed, role) in seeds {
                 for previous in &seed.previous {
@@ -240,6 +240,8 @@ impl State {
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
             | EventBody::DeviceRemoved(_)
+            | EventBody::OwnerAdded(_)
+            | EventBody::OwnerRemoved(_)
             | EventBody::TaskEdited(_)
             | EventBody::TaskMoved(_)
             | EventBody::TaskLinked(_)
@@ -350,6 +352,8 @@ impl State {
                     | EventBody::HoldPlaced(_)
                     | EventBody::HoldLifted(_)
                     | EventBody::DeviceRemoved(_)
+                    | EventBody::OwnerAdded(_)
+                    | EventBody::OwnerRemoved(_)
                     | EventBody::Unknown { .. }
             )
         {
@@ -383,6 +387,22 @@ impl State {
                 // The device stays bound: what it wrote before is of its principal.
                 for member in workforce.members.values_mut() {
                     member.devices.remove(&signed.statement.device);
+                }
+            }
+            EventBody::OwnerAdded(crate::identity::Signed {
+                statement: crate::event::OwnerAdded { principal, .. },
+                ..
+            })
+            | EventBody::OwnerRemoved(crate::identity::Signed {
+                statement: crate::event::OwnerRemoved { principal, .. },
+                ..
+            }) => {
+                if let Some(member) = workforce.members.get_mut(principal) {
+                    member.role = if self.judgement.owners.contains(principal) {
+                        Role::Owner
+                    } else {
+                        Role::Member
+                    };
                 }
             }
             EventBody::DeviceBound(bound) => {

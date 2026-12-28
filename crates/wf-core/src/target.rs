@@ -299,6 +299,8 @@ impl State {
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::DeviceRemoved(_)
+            | EventBody::OwnerAdded(_)
+            | EventBody::OwnerRemoved(_)
             | EventBody::DraftRead(_)
             | EventBody::Unknown { .. } => return None,
         };
