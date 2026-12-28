@@ -633,3 +633,129 @@ async fn a_member_whose_machine_does_not_answer_is_removed_and_the_removal_says_
     assert_eq!(removed["unreached"][0]["device"], "vm", "{removed}");
     assert_eq!(removed["unreached"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_goes_on_with_a_new_key_on_the_machine_they_had() {
+    if wf_core::testing::skip_without_iroh() {
+        return;
+    }
+    let ada = owner().await;
+    let bob = joined_member(&ada, "bob", "bobs-laptop").await;
+    let (_, workforce) = wf_cli::workspace::require_workforce(&bob.wf.repository).unwrap();
+    let key_of_bob = || bob.data().principal(&workforce).unwrap().unwrap().key();
+    let old_key = key_of_bob();
+    bob.json(&["agent", "add", "coder", "--harness", "claude-code"])
+        .await;
+    let task = ada
+        .json(&["task", "add", "--open", "--title", "Add hello"])
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ada.json(&["comment", short(&task), "@bob which port?", "--block"])
+        .await;
+    wait_for("the owner has bob's agent", || async {
+        ada.text(&["agent", "list"]).await.contains("coder")
+    })
+    .await;
+
+    let error = ada.fail(&["invite", "member", "ada", "--replace"]).await;
+    assert!(error.contains("wf fork --new-principal"), "{error}");
+    let error = bob.fail(&["invite", "member", "ada", "--replace"]).await;
+    assert!(error.contains("only an owner replaces the key"), "{error}");
+
+    let invite = ada.json(&["invite", "member", "@bob", "--replace"]).await;
+    assert_eq!(invite["removed"]["member"], "@bob", "{invite}");
+    assert_eq!(member(&ada, "@bob").await["removed"]["by"], "@ada");
+    let error = ada.fail(&["invite", "member", "bob", "--replace"]).await;
+    assert!(error.contains("is taken"), "{error}");
+    let code = invite["code"].as_str().unwrap();
+    // The machine learns of its removal from whoever refuses it.
+    let error = bob.fail(&["join", code, "--name", "bobs-desk"]).await;
+    assert!(error.contains("wf sync"), "{error}");
+    bob.fail(&["sync"]).await;
+
+    let joined = bob.json(&["join", code, "--name", "bobs-desk"]).await;
+    assert_eq!(joined["principal"], "@bob", "{joined}");
+    assert_eq!(joined["replaces_key"], true, "{joined}");
+    assert_eq!(joined["name"], "bobs-desk", "{joined}");
+    let new_key = key_of_bob();
+    assert_ne!(new_key, old_key);
+
+    wait_for("the owner lists the machine again", || async {
+        let machine = device(&ada, "bobs-desk").await;
+        machine.is_some_and(|machine| machine["presence"] != "removed")
+    })
+    .await;
+    let listed = member(&ada, "@bob").await;
+    assert_eq!(listed["principal"], new_key.to_string(), "{listed}");
+    assert_eq!(listed["removed"], Value::Null, "{listed}");
+    assert_eq!(
+        listed["replaced_keys"][0]["principal"],
+        old_key.to_string(),
+        "{listed}"
+    );
+    let members = ada.json(&["members"]).await;
+    assert_eq!(members.as_array().unwrap().len(), 2, "{members}");
+
+    // The blocker and the agent are of the new key, which signs.
+    let inbox = bob.text(&["inbox"]).await;
+    assert!(inbox.contains(short(&task)), "{inbox}");
+    let agents = bob.text(&["agent", "list"]).await;
+    assert!(agents.contains("@bob/coder"), "{agents}");
+    let status = bob.text(&["status"]).await;
+    assert!(!status.contains("removed this machine"), "{status}");
+    bob.json(&["invite", "device"]).await;
+    bob.json(&[
+        "task",
+        "add",
+        "--open",
+        "--title",
+        "Written with the new key",
+    ])
+    .await;
+    wait_for("the owner has what bob writes", || async {
+        let tasks = ada.text(&["task", "list"]).await;
+        tasks.contains("Written with the new key")
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_machine_joins_again_with_a_new_invite() {
+    if wf_core::testing::skip_without_iroh() {
+        return;
+    }
+    let ada = owner().await;
+    let vm = joined(&ada, "vm").await;
+    let invite = ada.json(&["invite", "device"]).await;
+    let from_before = invite["code"].as_str().unwrap();
+    ada.json(&["device", "remove", "vm"]).await;
+    vm.fail(&["sync"]).await;
+
+    let error = vm.fail(&["join", from_before, "--name", "vm"]).await;
+    assert!(error.contains("takes a new one"), "{error}");
+
+    let invite = ada.json(&["invite", "device"]).await;
+    let code = invite["code"].as_str().unwrap();
+    let joined = vm.json(&["join", code, "--name", "vm-again"]).await;
+    assert_eq!(joined["name"], "vm-again", "{joined}");
+    assert_eq!(joined["principal_key"], Value::Null, "{joined}");
+    let error = vm.fail(&["invite", "device"]).await;
+    assert!(error.contains("no principal key"), "{error}");
+    vm.json(&[
+        "task",
+        "add",
+        "--open",
+        "--title",
+        "Written after it came back",
+    ])
+    .await;
+    wait_for("the owner has what the machine writes", || async {
+        let tasks = ada.text(&["task", "list"]).await;
+        tasks.contains("Written after it came back")
+    })
+    .await;
+    let machine = device(&ada, "vm-again").await.unwrap();
+    assert_ne!(machine["presence"], "removed", "{machine}");
+}

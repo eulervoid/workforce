@@ -149,7 +149,15 @@ pub fn members(members: &[MemberView]) -> String {
                 Some(removed) => {
                     format!("removed by {} at {}", removed.by, short_time(removed.at))
                 }
-                None => member.flags.join(", "),
+                None => {
+                    let replaced = member.replaced_keys.iter().map(|key| {
+                        let short: String = key.principal.chars().take(10).collect();
+                        format!("replaced the key {short} at {}", short_time(key.removed.at))
+                    });
+                    (member.flags.iter().cloned().chain(replaced))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
             },
         ]);
     }

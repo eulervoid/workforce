@@ -96,8 +96,17 @@ pub struct MemberView {
     pub role: Role,
     pub devices: Vec<String>,
     pub flags: Vec<String>,
+    /// The keys they had before, which were removed and replaced.
+    pub replaced_keys: Vec<ReplacedKeyView>,
     /// Who removed them and when; null for a member.
     pub removed: Option<MemberRemovalView>,
+}
+
+#[derive(Serialize)]
+pub struct ReplacedKeyView {
+    pub principal: String,
+    #[serde(flatten)]
+    pub removed: MemberRemovalView,
 }
 
 /// `removed by @ada`, and when.
@@ -139,6 +148,13 @@ pub fn member_views(state: &State) -> Vec<MemberView> {
             .filter(|info| info.principal == *principal)
             .filter(|info| removal.is_some() || info.removed.is_none())
             .map(|info| state.device_name(info.device))
+            .collect(),
+        replaced_keys: state
+            .replaced_keys(*principal)
+            .map(|(replaced, removal)| ReplacedKeyView {
+                principal: replaced.to_string(),
+                removed: MemberRemovalView::of(state, removal),
+            })
             .collect(),
         removed: removal.map(|removal| MemberRemovalView::of(state, removal)),
     };
