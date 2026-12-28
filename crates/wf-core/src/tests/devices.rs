@@ -2,8 +2,11 @@ use std::str::FromStr;
 
 use crate::event::{DeviceBound, Event, EventBody};
 use crate::hlc::Hlc;
-use crate::identity::{DeviceSigner, InviteSigner};
+use crate::hold::HoldScope;
+use crate::id::TaskId;
+use crate::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner};
 use crate::invite::{InviteCode, InviteCodeError, JoinRefusal};
+use crate::session::{EndReason, SessionRole};
 use crate::state::{Disposition, State, Trust};
 use crate::testing::*;
 use crate::validate::Invalid;
@@ -288,6 +291,180 @@ fn a_device_bound_twice_by_forked_roots_has_one_principal_everywhere() {
     receive(&mut other, early).unwrap();
     assert_eq!(one, other);
     assert_eq!(one.equivocations().count(), 1);
+}
+
+/// The key `vm` redeemed two invites at the same time: a member invite as `hopper` on the replica
+/// `as_hopper`, and before that a device invite of the founder in the event `as_founder`, which
+/// that replica has not heard of.
+struct BoundToTwo {
+    fixture: Fixture,
+    vm: DeviceSigner,
+    hopper: PrincipalSigner,
+    /// What both replicas had before.
+    before: State,
+    as_founder: Event,
+    as_hopper: State,
+    /// What was written on `as_hopper` since `before`, the join first.
+    written: Vec<Event>,
+}
+
+impl BoundToTwo {
+    fn new() -> Self {
+        let fixture = Fixture::new(1);
+        let mut before = fixture.state();
+        let (device_invite, device_secret) = fixture.invite(&before, 2_000, 10_000);
+        receive(&mut before, device_invite.clone()).unwrap();
+        let (member_invite, member_secret) =
+            fixture.member_invite(&before, "hopper", 2_001, 10_000);
+        receive(&mut before, member_invite.clone()).unwrap();
+        let vm = joiner(70);
+        let hopper = PrincipalSigner::from_bytes(&[71; 32]).unwrap();
+        let as_founder = fixture.bind(&before, &vm, &device_invite, &device_secret, 2_002);
+        let join =
+            fixture.join_member(&before, &vm, &hopper, &member_invite, &member_secret, 2_003);
+        let mut both = Self {
+            as_hopper: before.clone(),
+            fixture,
+            vm,
+            hopper,
+            before,
+            as_founder,
+            written: Vec::new(),
+        };
+        both.write(join);
+        both
+    }
+
+    fn write(&mut self, event: Event) {
+        assert_eq!(
+            receive(&mut self.as_hopper, event.clone()),
+            Ok(Disposition::Applied)
+        );
+        self.written.push(event);
+    }
+
+    /// `device` writes the next event as hopper, or as the daemon of hopper.
+    fn write_as(&mut self, device: &DeviceSigner, actor: Actor, body: EventBody) -> Event {
+        let event = (self.as_hopper)
+            .builder(device.key(), actor, 3_000)
+            .unwrap()
+            .sign(device, body)
+            .unwrap();
+        self.write(event.clone());
+        event
+    }
+
+    fn write_on_vm(&mut self, body: EventBody) -> Event {
+        let vm = self.vm.clone();
+        self.write_as(&vm, Actor::Principal(self.hopper.key()), body)
+    }
+
+    /// The state of every replica: the same whether the binding to the founder arrives before what
+    /// was written as hopper or after it.
+    fn converged(&self) -> State {
+        let mut founder_first = self.before.clone();
+        let bound = std::iter::once(&self.as_founder);
+        for event in bound.chain(&self.written) {
+            assert_eq!(
+                receive(&mut founder_first, event.clone()),
+                Ok(Disposition::Applied)
+            );
+        }
+        let mut hopper_first = self.as_hopper.clone();
+        receive(&mut hopper_first, self.as_founder.clone()).unwrap();
+        assert_eq!(founder_first, hopper_first);
+        assert_eq!(
+            founder_first.principal_of(&self.vm.key()),
+            Some(self.fixture.founder.key()),
+            "the earliest binding"
+        );
+        founder_first
+    }
+}
+
+#[test]
+fn what_a_device_bound_to_two_principals_writes_is_admitted_in_every_order() {
+    let mut both = BoundToTwo::new();
+    let task = TaskId::from(both.write_on_vm(create("by hopper")).id());
+    both.write_on_vm(comment(task, "and more"));
+
+    let state = both.converged();
+    let task = state.live_tasks().find(|live| live.id() == task).unwrap();
+    assert_eq!(*task.author(), Actor::Principal(both.hopper.key()));
+}
+
+#[test]
+fn a_device_bound_to_two_principals_writes_as_the_one_its_feed_began_with() {
+    let both = BoundToTwo::new();
+    let state = both.converged();
+    let as_founder = both.fixture.founder_actor();
+    let after = |state: &State, actor: Actor| {
+        let event = (state.builder(both.vm.key(), actor, 3_000).unwrap())
+            .sign(&both.vm, create("a task"))
+            .unwrap();
+        (event.content.prev, event)
+    };
+    let (prev, impersonating) = after(&both.as_hopper, as_founder);
+    assert_eq!(prev, Some(both.written[0].id()));
+    for state in [&both.as_hopper, &state] {
+        assert_eq!(
+            receive(&mut state.clone(), impersonating.clone()),
+            Err(Invalid::ActorMismatch)
+        );
+    }
+}
+
+#[test]
+fn a_device_bound_to_two_principals_is_held_by_the_one_the_author_had_seen() {
+    let mut both = BoundToTwo::new();
+    let scope = HoldScope::Device(both.vm.key());
+    let hold = both.write_on_vm(place_hold(scope));
+    both.write_on_vm(lift_hold(&hold));
+    both.converged();
+
+    // The founder has not seen that the device is theirs too.
+    let by_founder = both
+        .fixture
+        .author(&both.as_hopper, 0, 3_000, place_hold(scope));
+    for mut state in [both.as_hopper.clone(), both.converged()] {
+        assert_eq!(
+            receive(&mut state, by_founder.clone()),
+            Err(Invalid::HoldOnAnotherPrincipalsDevice(both.vm.key()))
+        );
+    }
+}
+
+#[test]
+fn a_session_of_a_device_bound_to_two_principals_is_taken_over_by_the_one_who_started_it() {
+    let mut both = BoundToTwo::new();
+    let task = TaskId::from(both.write_on_vm(create("by hopper")).id());
+    both.write_on_vm(define_agent("coder"));
+    let session = both.write_on_vm(start_session("coder", task)).id().into();
+    let (invited, secret) = device_invited_by(&both.as_hopper, &both.hopper, [72; 32]);
+    let invite = both.write_on_vm(invited);
+    let desktop = joiner(73);
+    let bound = bound_by(
+        &both.as_hopper,
+        &desktop,
+        &both.hopper,
+        &invite,
+        &secret,
+        3_000,
+    );
+    both.write(bound);
+
+    let role = SessionRole::Work;
+    let state = both.converged();
+    assert_eq!(state.ensure_takeable(task, &role, desktop.key()), Ok(()));
+    let of_founder = both.fixture.devices[0].key();
+    assert!(state.ensure_takeable(task, &role, of_founder).is_err());
+
+    both.write_as(
+        &desktop,
+        Actor::Daemon(both.hopper.key()),
+        end_session(session, EndReason::LeaseExpired),
+    );
+    assert!(!both.converged().session(session).unwrap().is_live());
 }
 
 #[test]

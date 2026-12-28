@@ -123,7 +123,7 @@ fn a_new_golden_event_comes_with_a_new_fold_version() {
     );
 }
 
-const GOLDEN_FIXTURE: (u32, &str) = (9, "zhfqbqi7i55areuljie465pecvtpqd43exu2t633fauiykawdx7a");
+const GOLDEN_FIXTURE: (u32, &str) = (10, "zhfqbqi7i55areuljie465pecvtpqd43exu2t633fauiykawdx7a");
 
 fn bodies() -> Vec<EventBody> {
     let principal = PrincipalSigner::from_bytes(&[1; 32]).unwrap();
