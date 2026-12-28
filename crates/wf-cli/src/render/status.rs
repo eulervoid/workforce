@@ -40,15 +40,16 @@ pub fn status(view: &StatusView) -> String {
     let devices: Vec<String> = view
         .devices
         .iter()
-        .map(|device| match device.presence {
+        .map(|device| match &device.presence {
             DevicePresence::ThisDevice => format!("{} (this)", device.name),
             DevicePresence::There {
                 last_seen: Some(seen),
-            } => format!("{} (seen {})", device.name, short_time(seen)),
+            } => format!("{} (seen {})", device.name, short_time(*seen)),
             DevicePresence::Gone {
                 last_seen: Some(seen),
-            } => format!("{} (gone, seen {})", device.name, short_time(seen)),
+            } => format!("{} (gone, seen {})", device.name, short_time(*seen)),
             DevicePresence::Gone { last_seen: None } => format!("{} (gone)", device.name),
+            DevicePresence::Removed { removal, .. } => format!("{} ({removal})", device.name),
             DevicePresence::Unknown | DevicePresence::There { last_seen: None } => {
                 device.name.clone()
             }
@@ -310,6 +311,16 @@ mod tests {
                 device("server", DevicePresence::Gone { last_seen: seen }),
                 device("pi", DevicePresence::Gone { last_seen: None }),
                 device("box", DevicePresence::Unknown),
+                device(
+                    "lost",
+                    DevicePresence::Removed {
+                        removal: RemovalView {
+                            removed_by: "@ada".to_string(),
+                            void_events: 3,
+                        },
+                        at,
+                    },
+                ),
             ],
             ..demo_status()
         };
@@ -322,7 +333,8 @@ mod tests {
         assert_eq!(
             line,
             format!(
-                "devices: laptop (this), vm (seen {seen}), server (gone, seen {seen}), pi (gone), box"
+                "devices: laptop (this), vm (seen {seen}), server (gone, seen {seen}), pi (gone), box, \
+                 lost (removed by @ada, 3 of its events are void)"
             )
         );
     }

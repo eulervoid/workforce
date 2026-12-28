@@ -11,6 +11,7 @@ use wf_core::state::State;
 
 use super::{Done, emit};
 use crate::cli::HoldArgs;
+use crate::devices::resolve_device;
 use crate::report::advised;
 use crate::view;
 use crate::workspace::Workspace;
@@ -156,32 +157,6 @@ fn scope(
         None => Ok(HoldScope::Workforce),
         Some(None) => Ok(HoldScope::Device(own)),
         Some(Some(text)) => Ok(HoldScope::Device(resolve_device(state, text)?)),
-    }
-}
-
-/// A device by its name or the start of its key, as `wf device list` shows them.
-fn resolve_device(state: &State, text: &str) -> anyhow::Result<DeviceKey> {
-    let wanted = text.to_lowercase();
-    let by_key = wanted.len() >= wf_core::id::MIN_PREFIX_LEN;
-    let matches: Vec<DeviceKey> = state
-        .devices()
-        .filter(|info| {
-            info.profile
-                .is_some_and(|profile| profile.name.to_lowercase() == wanted)
-                || (by_key && info.device.to_string().starts_with(&wanted))
-        })
-        .map(|info| info.device)
-        .collect();
-    match matches.as_slice() {
-        [device] => Ok(*device),
-        [] => Err(advised(
-            format!("there is no device `{text}`"),
-            Remedy::run("see the devices", "wf device list"),
-        )),
-        several => Err(advised(
-            format!("`{text}` names {} devices", several.len()),
-            Remedy::new("use more of its key"),
-        )),
     }
 }
 

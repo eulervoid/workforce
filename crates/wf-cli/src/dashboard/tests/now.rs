@@ -911,7 +911,7 @@ fn the_bar_of_a_selected_row_of_two_lines_looks_the_same_on_both() {
 
 #[test]
 fn the_now_tab_lists_the_other_devices_with_when_each_was_seen_and_which_are_gone() {
-    use crate::view::{DevicePresence, DeviceStatus};
+    use crate::view::{DevicePresence, DeviceStatus, RemovalView};
 
     let seen = |minutes: u64| Some(crate::view::timestamp_ms(NOW_MS - minutes * 60_000));
     let mut snapshot = snapshot();
@@ -929,6 +929,16 @@ fn the_now_tab_lists_the_other_devices_with_when_each_was_seen_and_which_are_gon
         DeviceStatus {
             name: "pi".to_owned(),
             presence: DevicePresence::Gone { last_seen: None },
+        },
+        DeviceStatus {
+            name: "lost".to_owned(),
+            presence: DevicePresence::Removed {
+                removal: RemovalView {
+                    removed_by: "@ada".to_owned(),
+                    void_events: 1,
+                },
+                at: crate::view::timestamp_ms(NOW_MS),
+            },
         },
     ];
     let mut app = App::new(snapshot, TimeZone::UTC);

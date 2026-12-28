@@ -24,7 +24,7 @@ use ratatui::crossterm::event::{
 };
 use wf_core::event::Event;
 use wf_core::id::{CommentId, ItemId, SessionId, TaskId};
-use wf_core::identity::{AgentId, DeviceKey};
+use wf_core::identity::{AgentId, DeviceKey, PrincipalKey};
 use wf_core::remedy::Remedy;
 use wf_daemon::proto::HeldPermission;
 
@@ -893,6 +893,7 @@ impl Feed {
             events: self.read,
             held: workspace.held_permissions()?,
             machine_faults: workspace.machine_faults()?,
+            removed_by: workspace.removed_by(),
             awaited: workspace.awaited_commits()?,
             presence: workspace.presence()?,
             merges: workspace.merges()?,
@@ -919,6 +920,7 @@ impl Feed {
             own: workspace.device_key(),
             merges: &taken.merges,
             machine_faults: &taken.machine_faults,
+            removed_by: taken.removed_by,
             now_ms,
             detail_width: taken.detail_width,
         };
@@ -1012,6 +1014,7 @@ impl Feed {
             own: workspace.device_key(),
             merges: &merges,
             machine_faults: &machine_faults,
+            removed_by: workspace.removed_by(),
             now_ms: wf_store::now_ms(),
             detail_width: app.detail_width(),
         };
@@ -1041,6 +1044,7 @@ struct Taken {
     events: u64,
     held: Vec<HeldPermission>,
     machine_faults: wf_daemon::MachineFaults,
+    removed_by: Option<PrincipalKey>,
     awaited: Vec<wf_core::commits::AwaitedCommit>,
     presence: Option<wf_core::claims::Presence>,
     /// What the merge task did; the time a check runs is worded in minutes, so `minute` keeps it

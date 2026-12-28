@@ -107,6 +107,7 @@ fn coders_of_two_members(wanted: Wanted) -> (Snapshot, SessionId) {
     let graph = state.dependency_graph();
     let inbox = state.inbox(fixture.founder.key());
     let sources = Sources {
+        removed_by: None,
         state: &state,
         graph: &graph,
         inbox: &inbox,

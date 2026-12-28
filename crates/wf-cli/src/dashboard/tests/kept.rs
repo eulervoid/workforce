@@ -87,6 +87,7 @@ fn an_item_kept_up_with_since_it_was_opened_shows_what_the_whole_log_did() {
     let inbox = state.inbox(fixture.founder.key());
     let detail = |detail_events: &[Event]| {
         let sources = Sources {
+            removed_by: None,
             state: &state,
             graph: &graph,
             inbox: &inbox,

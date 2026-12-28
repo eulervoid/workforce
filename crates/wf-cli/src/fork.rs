@@ -17,7 +17,8 @@ use wf_store::{HistorySource, RedbStore, Replica};
 
 use crate::cli::ForkArgs;
 use crate::commands::emit;
-use crate::network::{network_for, sync_devices};
+use crate::devices::matching_devices;
+use crate::network::{REFUSED_AS_REMOVED, network_for, sync_devices};
 use crate::report::advised;
 use crate::view::device_label;
 use crate::workspace::{self, Replicated, WorkforceFile, Workspace};
@@ -85,14 +86,9 @@ fn resolve_exclusion(state: &State, text: &str) -> anyhow::Result<Exclusion> {
     }
     let wanted = text.to_lowercase();
     let by_key = wanted.len() >= wf_core::id::MIN_PREFIX_LEN;
-    let devices = state
-        .devices()
-        .filter(|info| {
-            info.profile
-                .is_some_and(|profile| profile.name.to_lowercase() == wanted)
-                || (by_key && info.device.to_string().starts_with(&wanted))
-        })
-        .map(|info| Exclusion::Device(info.device));
+    let devices = matching_devices(state, text)
+        .into_iter()
+        .map(Exclusion::Device);
     let members = state
         .members()
         .filter(|(principal, _)| by_key && principal.to_string().starts_with(&wanted))
@@ -451,6 +447,7 @@ fn bootstrap_devices(state: &State, child: WorkforceId, own: DeviceKey) -> Vec<D
         .map(|announcement| &announcement.members);
     state
         .devices()
+        .filter(|info| info.removed.is_none())
         .filter(|info| kept.is_none_or(|members| members.contains(&info.principal)))
         .map(|info| info.device)
         .filter(|device| *device != own)
@@ -464,6 +461,7 @@ fn require_an_answer(results: &[PeerSync]) -> anyhow::Result<()> {
         .filter_map(|result| match &result.outcome {
             PeerOutcome::Synced { .. } => None,
             PeerOutcome::NoAnswer(reason) => Some(format!("{}: {reason}", result.label)),
+            PeerOutcome::Removed(_) => Some(format!("{} {REFUSED_AS_REMOVED}", result.label)),
         })
         .collect();
     if failures.len() == results.len() {

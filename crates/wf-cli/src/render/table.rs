@@ -90,15 +90,25 @@ pub fn devices(devices: &[DeviceView]) -> String {
     ]);
     for device in devices {
         let name = device.name.clone().unwrap_or_else(|| "-".to_string());
+        let removal = match &device.presence {
+            DevicePresence::Removed { removal, at } => {
+                Some(format!("{removal} at {}", short_time(*at)))
+            }
+            DevicePresence::ThisDevice
+            | DevicePresence::Unknown
+            | DevicePresence::There { .. }
+            | DevicePresence::Gone { .. } => None,
+        };
         table.add_row([
             device
                 .device
                 .chars()
                 .take(DEVICE_ID_LEN)
                 .collect::<String>(),
-            match device.presence {
+            match &device.presence {
                 DevicePresence::ThisDevice => format!("{name} (this)"),
                 DevicePresence::Gone { .. } => format!("{name} (gone)"),
+                DevicePresence::Removed { .. } => format!("{name} (removed)"),
                 DevicePresence::Unknown | DevicePresence::There { .. } => name,
             },
             device.principal.clone(),
@@ -106,14 +116,19 @@ pub fn devices(devices: &[DeviceView]) -> String {
             device
                 .max_sessions
                 .map_or_else(|| "-".to_string(), |sessions| sessions.to_string()),
-            match device.presence {
+            match &device.presence {
                 DevicePresence::ThisDevice => "now".to_string(),
-                DevicePresence::Unknown => "-".to_string(),
+                DevicePresence::Unknown | DevicePresence::Removed { .. } => "-".to_string(),
                 DevicePresence::There { last_seen } | DevicePresence::Gone { last_seen } => {
                     last_seen.map_or_else(|| "-".to_string(), short_time)
                 }
             },
-            device.flags.join(", "),
+            removal
+                .iter()
+                .chain(&device.flags)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
         ]);
     }
     format!("{table}\n")

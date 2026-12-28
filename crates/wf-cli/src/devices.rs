@@ -14,6 +14,7 @@ use wf_core::state::State;
 
 use crate::cli::{DeviceCommand, DeviceEditArgs};
 use crate::commands::emit;
+use crate::interactive::Mode;
 use crate::network::parse_agents;
 use crate::render;
 use crate::report::advised;
@@ -41,7 +42,7 @@ pub fn device_views(
     presence: Option<&Presence>,
     now_ms: u64,
 ) -> Vec<DeviceView> {
-    let mut views: Vec<DeviceView> = state
+    let mut devices: Vec<DeviceView> = state
         .devices()
         .map(|info| {
             let mut flags = Vec::new();
@@ -72,10 +73,17 @@ pub fn device_views(
             }
         })
         .collect();
-    views.sort_by(|a, b| {
-        (&a.principal, &a.name, &a.device).cmp(&(&b.principal, &b.name, &b.device))
+    // The removed ones last.
+    devices.sort_by(|one, other| {
+        let order = |view: &DeviceView| matches!(view.presence, DevicePresence::Removed { .. });
+        (order(one), &one.principal, &one.name, &one.device).cmp(&(
+            order(other),
+            &other.principal,
+            &other.name,
+            &other.device,
+        ))
     });
-    views
+    devices
 }
 
 #[derive(Serialize)]
@@ -126,7 +134,12 @@ pub fn members(json: bool, workspace: &Workspace) -> anyhow::Result<()> {
     })
 }
 
-pub fn device(json: bool, command: DeviceCommand, workspace: &mut Workspace) -> anyhow::Result<()> {
+pub fn device(
+    json: bool,
+    mode: Mode,
+    command: DeviceCommand,
+    mut workspace: Workspace,
+) -> anyhow::Result<()> {
     match command {
         DeviceCommand::List => {
             let views = device_views(
@@ -137,13 +150,47 @@ pub fn device(json: bool, command: DeviceCommand, workspace: &mut Workspace) -> 
             );
             emit(json, &views, |views| render::devices(views))
         }
-        DeviceCommand::Edit(args) => edit(json, workspace, args),
+        DeviceCommand::Edit(args) => edit(json, &mut workspace, args),
+        DeviceCommand::Remove(args) => crate::remove_device::remove(json, mode, workspace, &args),
         DeviceCommand::AllowedSigners => {
             let lines = allowed_signers(workspace.state())?;
             emit(json, &lines, |lines| {
                 lines.iter().map(|line| format!("{line}\n")).collect()
             })
         }
+    }
+}
+
+/// The devices whose name is `text` or whose key starts with it. A machine that took the place of a
+/// removed one often has its name: the removed one is meant only when no other matches.
+pub(crate) fn matching_devices(state: &State, text: &str) -> Vec<DeviceKey> {
+    let wanted = text.to_lowercase();
+    let by_key = wanted.len() >= wf_core::id::MIN_PREFIX_LEN;
+    let (removed, bound): (Vec<_>, Vec<_>) = state
+        .devices()
+        .filter(|info| {
+            info.profile
+                .is_some_and(|profile| profile.name.to_lowercase() == wanted)
+                || (by_key && info.device.to_string().starts_with(&wanted))
+        })
+        .map(|info| info.device)
+        .partition(|device| state.is_removed(*device));
+    if bound.is_empty() { removed } else { bound }
+}
+
+/// A device by its name or the start of its key, as `wf device list` shows them.
+pub(crate) fn resolve_device(state: &State, text: &str) -> anyhow::Result<DeviceKey> {
+    let matches = matching_devices(state, text);
+    match matches.as_slice() {
+        [device] => Ok(*device),
+        [] => Err(advised(
+            format!("there is no device `{text}`"),
+            Remedy::run("see the devices", "wf device list"),
+        )),
+        several => Err(advised(
+            format!("`{text}` names {} devices", several.len()),
+            Remedy::new("use more of its key"),
+        )),
     }
 }
 

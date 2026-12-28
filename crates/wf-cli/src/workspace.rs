@@ -22,7 +22,7 @@ use wf_daemon::data_dir::DataDirError;
 use wf_daemon::proto::{
     ChangesDiff, EndAnswer, HeldPermission, LiveDiff, ProtoError, SnapshotDiff, TranscriptCopy,
 };
-use wf_daemon::{DaemonError, Failure, MachineFaults, MergeProgress};
+use wf_daemon::{DaemonError, Failure, MachineFaults, MergeProgress, RemovalNotice};
 use wf_harness::Permission;
 use wf_store::{EventStore, RedbStore, Replica};
 
@@ -324,6 +324,13 @@ impl Workspace {
 
     pub fn device_key(&self) -> DeviceKey {
         self.device
+    }
+
+    /// Who removed this machine from the workforce, as far as it knows: from the log, or from the
+    /// device that refused it.
+    pub fn removed_by(&self) -> Option<PrincipalKey> {
+        RemovalNotice::at(self.data.removal_notice(&self.workforce))
+            .removed_by(self.state(), self.device)
     }
 
     /// The member this machine belongs to, checked when the workspace was opened.

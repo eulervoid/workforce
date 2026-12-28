@@ -14,6 +14,7 @@ pub mod interactive;
 mod markdown;
 pub mod network;
 pub mod permissions;
+mod remove_device;
 pub mod render;
 mod rendered;
 pub mod report;

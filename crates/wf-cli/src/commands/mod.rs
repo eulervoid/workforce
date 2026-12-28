@@ -218,6 +218,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
                 caches: workspace.cache_usage()?,
                 checkout_targets,
                 inbox: &workspace.state().inbox(workspace.principal()),
+                removed_by: workspace.removed_by(),
                 gh: gh_problem(workspace.state(), workspace.device_key()),
                 untested_nono: untested_nono(&workspace),
             };
@@ -291,7 +292,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Export => crate::export::export(&open(json, movable, data, cwd)?),
         Command::Owner(command) => owner(json, &command, &mut open(json, movable, data, cwd)?),
         Command::Device(command) => {
-            crate::devices::device(json, command, &mut open(json, movable, data, cwd)?)
+            crate::devices::device(json, mode, command, open(json, movable, data, cwd)?)
         }
         Command::Members => crate::devices::members(json, &open(json, movable, data, cwd)?),
         Command::Fork {

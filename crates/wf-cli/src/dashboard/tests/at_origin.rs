@@ -164,6 +164,7 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
     let graph = state.dependency_graph();
     let inbox = state.inbox(fixture.founder.key());
     let sources = Sources {
+        removed_by: None,
         state: &state,
         graph: &graph,
         inbox: &inbox,

@@ -49,7 +49,7 @@ pub fn agent_detail(
     let definition = state.agent(&agent.name, agent.principal)?;
     let hosts = state
         .devices()
-        .filter(|info| info.principal == agent.principal)
+        .filter(|info| info.principal == agent.principal && info.removed.is_none())
         .filter_map(|info| {
             let profile = info.profile?;
             Some(HostView {
