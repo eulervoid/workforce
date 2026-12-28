@@ -11,10 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::crdt::Stamp;
-use crate::event::{Event, EventBody};
+use crate::event::{DeviceRemoved, Event, EventBody};
 use crate::hold::HoldScope;
 use crate::id::{BundleId, EventId, SessionId, TaskId, WorkforceId};
-use crate::identity::{AgentId, DeviceKey, PrincipalKey};
+use crate::identity::{AgentId, DeviceKey, PrincipalKey, Signed};
 use crate::session::Session;
 use crate::state::{
     Binding, EventIndex, FeedHead, Invite, Joined, Known, Neighbours, Origin, State, VoidSubjects,
@@ -22,15 +22,35 @@ use crate::state::{
 };
 
 /// A removal of a device that counts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Removal {
-    pub device: DeviceKey,
-    /// The principal who signed it.
-    pub by: PrincipalKey,
-    /// The device it was written on.
-    pub written_by: DeviceKey,
+    /// What the principal signed: the device, and the one it was written on.
+    pub signed: Signed<DeviceRemoved>,
     /// When it was written, and the event itself.
     pub stamp: Stamp,
+}
+
+impl Removal {
+    /// The device it removes.
+    pub fn device(&self) -> DeviceKey {
+        self.signed.statement.device
+    }
+
+    /// The principal who signed it.
+    pub fn by(&self) -> PrincipalKey {
+        self.signed.signer
+    }
+}
+
+/// What a device is to a workforce, which decides whether the others answer it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// Bound to a member.
+    Bound,
+    /// It was bound, and a principal removed it: what they signed shows it to the device.
+    Removed(Signed<DeviceRemoved>),
+    /// Not bound to any member.
+    Unknown,
 }
 
 /// What counts of the removals of devices and of the owner changes, and what is void because of
@@ -54,7 +74,7 @@ impl Judgement {
     fn of(&self, device: DeviceKey) -> impl Iterator<Item = &Removal> {
         self.counting
             .values()
-            .filter(move |removal| removal.device == device)
+            .filter(move |removal| removal.device() == device)
     }
 
     pub(crate) fn is_void(&self, author: &DeviceKey, id: &EventId) -> bool {
@@ -142,9 +162,7 @@ impl EventIndex {
                 .map(|(join, _)| *join)
                 .collect();
             let removal = Removal {
-                device,
-                by: signed.signer,
-                written_by: content.author,
+                signed: signed.clone(),
                 stamp: Stamp {
                     hlc: content.hlc,
                     id,
@@ -267,7 +285,7 @@ impl EventIndex {
     /// seen the event, or not the join with an invite of the removed device that the author, or
     /// whoever invited them, came in by.
     fn cuts_off(&self, applied: &AppliedRemoval, id: EventId) -> bool {
-        let removed = applied.removal.device;
+        let removed = applied.removal.device();
         let mut id = id;
         loop {
             if self.is_by(id, removed) && !self.had_seen(applied, id) {
@@ -349,7 +367,7 @@ impl EventIndex {
     /// founder removed is settled first, then who was an owner when, and then the rest.
     pub(crate) fn judge(&self) -> Judgement {
         let is_by_founder =
-            |id: &EventId| Some(self.removals[id].removal.by) == self.owners.founder;
+            |id: &EventId| Some(self.removals[id].removal.by()) == self.owners.founder;
         let (by_founder, by_others): (Vec<EventId>, Vec<EventId>) =
             self.removals.keys().partition(|id| is_by_founder(id));
         let by_founder = self.counting_removals(BTreeSet::new(), by_founder.into_iter());
@@ -379,7 +397,7 @@ impl EventIndex {
             .collect();
         let affected: BTreeSet<DeviceKey> = applied
             .iter()
-            .map(|applied| applied.removal.device)
+            .map(|applied| applied.removal.device())
             .chain(void_joins.iter().map(|join| self.known[join].author))
             .collect();
         let mut feeds: BTreeMap<DeviceKey, BTreeSet<FeedHead>> = BTreeMap::new();
@@ -395,7 +413,7 @@ impl EventIndex {
         for (device, feed) in feeds {
             let seen: Vec<BTreeSet<EventId>> = applied
                 .iter()
-                .filter(|applied| applied.removal.device == device)
+                .filter(|applied| applied.removal.device() == device)
                 .map(|applied| {
                     let positions = applied.seen_up_to.iter();
                     positions
@@ -427,7 +445,7 @@ impl EventIndex {
         Judgement {
             counting: applied
                 .iter()
-                .map(|applied| (applied.removal.stamp.id, applied.removal))
+                .map(|applied| (applied.removal.stamp.id, applied.removal.clone()))
                 .collect(),
             owners: self.owners.owners(&owner_changes),
             owner_changes,
@@ -540,6 +558,39 @@ impl State {
         self.judgement
             .of(device)
             .min_by_key(|removal| removal.stamp)
+    }
+
+    pub fn is_removed(&self, device: DeviceKey) -> bool {
+        self.removal_of(device).is_some()
+    }
+
+    /// What `device` is to this workforce.
+    pub fn standing_of(&self, device: DeviceKey) -> Standing {
+        if let Some(removal) = self.removal_of(device) {
+            Standing::Removed(removal.signed.clone())
+        } else if self.principal_of(&device).is_some() {
+            Standing::Bound
+        } else {
+            Standing::Unknown
+        }
+    }
+
+    /// Whether `signed`, which another device sent, shows that `device` was removed, though the
+    /// log here may not say so: the others refuse a removed device, so it cannot learn of it from
+    /// the log. It was signed for this workforce by the principal of the device or by an owner,
+    /// and the log does not say by now that it does not count.
+    pub fn shows_removal(&self, signed: &Signed<DeviceRemoved>, device: DeviceKey) -> bool {
+        let Some(workforce) = self.workforce_id() else {
+            return false;
+        };
+        let may_remove =
+            self.principal_of(&device) == Some(signed.signer) || self.is_owner(&signed.signer);
+        let is_void = !self.is_removed(device)
+            && (self.index.removals.values()).any(|applied| applied.removal.signed == *signed);
+        signed.statement.device == device
+            && may_remove
+            && !is_void
+            && signed.verify(Some(workforce)).is_ok()
     }
 
     /// The void events of each device that has any: those that a removed device wrote outside the

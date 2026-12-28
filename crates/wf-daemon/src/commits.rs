@@ -16,7 +16,7 @@ use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinSet;
 use tracing::instrument::WithSubscriber;
 use wf_core::commits::{AwaitedCommit, Fetching, NamedCommit, TaskHeads};
-use wf_core::id::{SessionId, TaskId, WorkforceId};
+use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::DeviceKey;
 use wf_core::session::{CommitId, SessionRole};
 use wf_vcs::{GitCli, VcsError, diverged_ref, task_branch, task_repository};
@@ -87,6 +87,17 @@ impl Commits {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    /// Whether every device was asked for `commit` and none gave it.
+    fn is_unavailable(&self, commit: CommitId) -> bool {
+        self.awaited().iter().any(|awaited| {
+            awaited.named.commit == commit
+                && match awaited.fetching {
+                    Fetching::Unavailable { .. } => true,
+                    Fetching::Underway => false,
+                }
+        })
     }
 
     /// Says that commits were copied into the repository here other than by a fetch, as an import
@@ -216,6 +227,7 @@ struct Finished {
 struct Reading {
     named: Vec<NamedCommit>,
     heads: Vec<TaskHeads>,
+    /// The other devices that were not removed.
     peers: Vec<DeviceKey>,
     finished: Vec<Finished>,
     /// The items a work session of this device runs on: their branch is the session's, which
@@ -253,13 +265,10 @@ fn read(state: &wf_core::state::State, own: DeviceKey) -> Reading {
     }
 }
 
-/// The devices to ask for a commit, the one that wrote the event first.
-fn devices_for(author: DeviceKey, own: DeviceKey, peers: &[DeviceKey]) -> Vec<DeviceKey> {
-    let mut devices = Vec::new();
-    if author != own {
-        devices.push(author);
-    }
-    devices.extend(peers.iter().copied().filter(|peer| *peer != author));
+/// The devices of `peers` to ask for a commit, the one that wrote the event first.
+fn devices_for(author: DeviceKey, peers: &[DeviceKey]) -> Vec<DeviceKey> {
+    let mut devices = peers.to_vec();
+    devices.sort_by_key(|peer| *peer != author);
     devices
 }
 
@@ -325,7 +334,7 @@ pub(crate) async fn reconcile(
             fetching: Fetching::Underway,
         });
         if tracked.backoff.is_due(now) && !fetches.is_running(named.commit) {
-            let devices = devices_for(named.author, own, &reading.peers);
+            let devices = devices_for(named.author, &reading.peers);
             fetches.start(named.commit, devices, fetcher);
         }
     }
@@ -478,6 +487,35 @@ pub(crate) async fn run_commits(
 }
 
 impl Daemon {
+    /// The head that a work session on `item` starts on: the one the log names last, which has to
+    /// be here. One that a removed device named and that no other device gave never comes, so the
+    /// work goes on from the head named before it.
+    pub(crate) async fn head_to_start_on(
+        &self,
+        workforce: WorkforceId,
+        loaded: &Loaded,
+        state: &wf_core::state::State,
+        item: TaskId,
+    ) -> Result<Option<CommitId>, SessionError> {
+        for head in state.work_heads(item) {
+            match self.require_commit(workforce, head.commit).await {
+                Ok(()) => return Ok(Some(head.commit)),
+                Err(SessionError::AwaitingCommit(commit))
+                    if state.is_removed(head.device) && loaded.commits.is_unavailable(commit) =>
+                {
+                    tracing::warn!(
+                        "#{} does not go on from commit {}: only the removed device {} had it",
+                        item.short(),
+                        commit.short(),
+                        state.device_name(head.device)
+                    );
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
+    }
+
     /// Fails with [`SessionError::AwaitingCommit`] unless `commit` is in the bare repository of
     /// `workforce`: what starts on a commit waits until it has arrived.
     pub(crate) async fn require_commit(
@@ -755,6 +793,58 @@ mod tests {
         assert_eq!(scene.reconcile().await, None);
         scene.daemon.require_commit(workforce, head).await.unwrap();
         assert!(scene.loaded.commits.awaited().is_empty());
+    }
+
+    #[tokio::test]
+    async fn work_goes_on_without_a_head_that_only_a_removed_device_had() {
+        let mut scene = Scene::new().await;
+        let item = scene.item().await;
+        let workforce = scene.fixture.workforce();
+        let first = scene.work_session(item).await;
+        let had = scene.remote.work("wf/work", "a.txt", "a\n");
+        scene.name_head(first, item, had).await;
+        assert_eq!(scene.reconcile().await, None);
+        scene.end(first, EndReason::Interrupted).await;
+        let second = scene.work_session(item).await;
+        let gone = scene.remote.work("wf/later", "b.txt", "b\n");
+        scene.name_head(second, item, gone).await;
+        scene.fetcher.online.store(false, Ordering::SeqCst);
+        scene.reconcile().await;
+
+        // The device may come back with it as long as it is not removed.
+        let state = scene.daemon.snapshot(&scene.loaded).await.unwrap();
+        let waits = (scene.daemon)
+            .head_to_start_on(workforce, &scene.loaded, &state, item)
+            .await;
+        assert!(
+            matches!(waits, Err(SessionError::AwaitingCommit(commit)) if commit == gone),
+            "{waits:?}"
+        );
+
+        let founder = scene.fixture.founder_actor();
+        let lost = scene.fixture.devices[1].key();
+        let removal = scene.fixture.remove_device(0, lost);
+        scene.write(0, founder, removal).await;
+        scene.fetcher.asked.lock().unwrap().clear();
+        scene.retry_now();
+        scene.reconcile().await;
+        assert!(!scene.fetcher.asked.lock().unwrap().contains(&lost));
+        let state = scene.daemon.snapshot(&scene.loaded).await.unwrap();
+        // The daemon's own refs pass may say in between that it is still looking.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let head = loop {
+            match (scene.daemon)
+                .head_to_start_on(workforce, &scene.loaded, &state, item)
+                .await
+            {
+                Err(SessionError::AwaitingCommit(_)) if Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                head => break head.unwrap(),
+            }
+        };
+        assert_eq!(head, Some(had));
+        assert_eq!(scene.bare().branch_head(&task_branch(item)).unwrap(), had);
     }
 
     #[tokio::test]

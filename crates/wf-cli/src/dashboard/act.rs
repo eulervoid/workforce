@@ -1032,7 +1032,7 @@ fn offered_for_work(state: &State) -> BTreeSet<Requirement> {
         .flat_map(|(id, agent)| {
             let hardware = state
                 .devices()
-                .filter(|device| device.principal == id.principal)
+                .filter(|device| device.principal == id.principal && device.removed.is_none())
                 .filter_map(|device| device.profile)
                 .flat_map(|profile| profile.hardware_requirements());
             agent.capabilities.iter().cloned().chain(hardware)

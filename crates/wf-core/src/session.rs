@@ -330,6 +330,9 @@ pub enum EndReason {
     LeaseExpired,
     /// An earlier claim on the same thing arrived. Not a failure of the attempt.
     Outclaimed,
+    /// Its device was removed. No event says so: the fold ends the session by the removal
+    /// itself. Not a failure of the attempt.
+    DeviceRemoved,
 }
 
 /// What was wrong with the machine a session ran on, as opposed to with its work.
@@ -397,8 +400,8 @@ pub enum Outcome {
     Finished,
     /// The attempt did not finish: the agent gave up, ran out of time or failed.
     Failed,
-    /// Interrupted by a restart, cancelled by the principal, ended by a fault of the machine or by
-    /// losing its claim: no attempt either way.
+    /// Interrupted by a restart, cancelled by the principal, ended by a fault of the machine, by
+    /// losing its claim or by the removal of its device: no attempt either way.
     Neither,
 }
 
@@ -412,7 +415,8 @@ impl EndReason {
             | EndReason::Cancelled
             | EndReason::MachineFault(_)
             | EndReason::LeaseExpired
-            | EndReason::Outclaimed => Outcome::Neither,
+            | EndReason::Outclaimed
+            | EndReason::DeviceRemoved => Outcome::Neither,
         }
     }
 
@@ -432,6 +436,7 @@ impl EndReason {
             EndReason::Diagnosed => "diagnosed",
             EndReason::LeaseExpired => "lease_expired",
             EndReason::Outclaimed => "outclaimed",
+            EndReason::DeviceRemoved => "device_removed",
         }
     }
 
@@ -448,7 +453,8 @@ pub enum Verdict {
     Escalate,
 }
 
-/// How a session ended. If several `SessionEnded` events name a session, the earliest counts.
+/// How a session ended. If several `SessionEnded` events name a session, or its device was removed,
+/// the earliest counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ended {
     pub reason: EndReason,
@@ -547,6 +553,13 @@ impl Session {
         })
     }
 
+    /// Records an end of the session, unless it ended earlier.
+    pub(crate) fn end(&mut self, end: Ended) {
+        if (self.ended).is_none_or(|earlier| end.stamp < earlier.stamp) {
+            self.ended = Some(end);
+        }
+    }
+
     pub(crate) fn name_head(&mut self, commit: CommitId, stamp: Stamp) {
         if self.head.is_none_or(|named| named.stamp < stamp) {
             self.head = Some(NamedHead { commit, stamp });
@@ -562,6 +575,16 @@ impl Session {
     pub(crate) fn taken_over_before(&self, stamp: Stamp) -> bool {
         self.ended
             .is_some_and(|ended| ended.reason == EndReason::LeaseExpired && ended.stamp < stamp)
+    }
+
+    /// Whether the session has the work on its task at `stamp`. One that ended `Outclaimed` never
+    /// had it, whenever it learned so.
+    pub(crate) fn holds_work_at(&self, stamp: Stamp) -> bool {
+        self.role == SessionRole::Work
+            && self.started < stamp
+            && self
+                .ended
+                .is_none_or(|ended| ended.reason != EndReason::Outclaimed && ended.stamp > stamp)
     }
 
     /// What the session used, as the latest count of its transcript has it; `None` until its

@@ -52,6 +52,13 @@ pub fn pick(what: &str, choices: Vec<Choice>) -> anyhow::Result<String> {
     }
 }
 
+/// Asks a question whose answer is no unless the principal says yes.
+pub fn confirm(question: &str) -> anyhow::Result<bool> {
+    Ok(cliclack::confirm(question)
+        .initial_value(false)
+        .interact()?)
+}
+
 /// Print `text` through `$PAGER` (`less -R` by default) if it is taller than the terminal,
 /// otherwise print it directly. Also prints directly if the pager cannot be started.
 pub fn page(text: &str) -> anyhow::Result<()> {

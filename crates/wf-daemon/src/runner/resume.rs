@@ -143,6 +143,10 @@ impl Daemon {
         workforce: WorkforceId,
         loaded: &Arc<Loaded>,
     ) {
+        // The dispatcher ends them.
+        if self.is_removed(loaded).await {
+            return;
+        }
         let Ok(state) = self.snapshot(loaded).await else {
             return;
         };

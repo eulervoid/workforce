@@ -5,8 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use wf_core::event::{Event, EventBody};
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
-use wf_core::identity::AgentId;
-use wf_core::identity::{Actor, DeviceKey, Role};
+use wf_core::identity::{Actor, AgentId, DeviceKey, PrincipalKey, Role};
 use wf_core::inbox::{InboxKind, PrincipalReviewReason, Stale, Waiting as InboxWaiting};
 use wf_core::item::{TaskEntry, TaskState};
 use wf_core::policy::BranchName;
@@ -380,7 +379,7 @@ pub enum InView {
     Session {
         info: Box<SessionInfo>,
         /// Once it ended, the session its item went on in: the one that took over its claim
-        /// when it ended `LeaseExpired` or `Outclaimed` ([`State::taken_over_by`]), else the one
+        /// when it ended `LeaseExpired`, `DeviceRemoved` or `Outclaimed` ([`State::taken_over_by`]), else the one
         /// `enter` opens from the item now, when that is another: the live one, else the latest.
         successor: Option<Box<SessionInfo>>,
     },
@@ -497,6 +496,8 @@ pub struct Sources<'a> {
     pub merges: &'a [wf_daemon::MergeProgress],
     /// What is wrong with the machine, as the daemon said.
     pub machine_faults: &'a wf_daemon::MachineFaults,
+    /// Who removed this machine from the workforce, once it knows of it.
+    pub removed_by: Option<PrincipalKey>,
     pub now_ms: u64,
     /// How many columns the text of a detail has.
     pub detail_width: u16,
@@ -523,6 +524,7 @@ impl Snapshot {
             own,
             merges,
             machine_faults,
+            removed_by,
             now_ms,
             detail_width: _,
         } = *sources;
@@ -542,6 +544,7 @@ impl Snapshot {
             caches: None,
             checkout_targets: checkout_targets.clone(),
             inbox,
+            removed_by,
             // Asking `gh` is too slow for every frame.
             gh: None,
             untested_nono: None,
@@ -641,7 +644,10 @@ fn counts(state: &State, graph: &DependencyGraph) -> Counts {
     let mut counts = Counts {
         live_sessions: sessions.live,
         parked_sessions: sessions.parked,
-        devices: state.devices().count(),
+        devices: state
+            .devices()
+            .filter(|info| info.removed.is_none())
+            .count(),
         ..Counts::default()
     };
     for item in state.live_tasks() {
@@ -911,6 +917,7 @@ impl InView {
             merges,
             machine_faults,
             now_ms,
+            removed_by: _,
             detail_width: width,
         } = *sources;
         match wanted {

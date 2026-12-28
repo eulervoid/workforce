@@ -7,14 +7,17 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
-use wf_core::event::{DeviceProfile, EventBody, InviteCreated, InviteKind, MemberAccepted};
-use wf_core::id::HashId;
-use wf_core::identity::{Actor, DeviceKey, InviteSigner, PrincipalSigner, Signed};
+use wf_core::event::{DeviceProfile, Event, EventBody, InviteCreated, InviteKind, MemberAccepted};
+use wf_core::id::{HashId, WorkforceId};
+use wf_core::identity::{Actor, DeviceKey, DeviceSigner, InviteSigner, PrincipalSigner, Signed};
 use wf_core::invite::InviteCode;
 use wf_core::name::{AgentName, Handle, Requirement};
 use wf_core::remedy::{Advised, Remedy};
 use wf_core::state::State;
-use wf_daemon::{PeerOutcome, PeerSync, StorageHandle, listen_from_now, peers_of, sync_all};
+use wf_daemon::client::DaemonClient;
+use wf_daemon::{
+    PeerOutcome, PeerSync, RemovalNotice, StorageHandle, listen_from_now, peers_of, sync_all,
+};
 use wf_net::{NetError, Network, Node, Route};
 use wf_store::Replica;
 
@@ -28,7 +31,7 @@ use wf_daemon::DataDir;
 
 pub(crate) async fn sync_devices(
     node: &Arc<Node<StorageHandle>>,
-    workforce: wf_core::id::WorkforceId,
+    workforce: WorkforceId,
     devices: Vec<DeviceKey>,
 ) -> Vec<PeerSync> {
     let peers = devices
@@ -68,18 +71,29 @@ impl From<&PeerSync> for PeerView {
                 route: *route,
                 error: None,
             },
-            PeerOutcome::NoAnswer(error) => Self {
-                device: peer.label.clone(),
-                reached: false,
-                sent: 0,
-                received: 0,
-                rejected: 0,
-                route: None,
-                error: Some(error.clone()),
-            },
+            PeerOutcome::NoAnswer(error) => Self::not_synced(peer, error.clone()),
+            PeerOutcome::Removed(_) => Self::not_synced(peer, REFUSED_AS_REMOVED.to_string()),
         }
     }
 }
+
+impl PeerView {
+    fn not_synced(peer: &PeerSync, error: String) -> Self {
+        Self {
+            device: peer.label.clone(),
+            reached: false,
+            sent: 0,
+            received: 0,
+            rejected: 0,
+            route: None,
+            error: Some(error),
+        }
+    }
+}
+
+/// What a device came to that refused this machine.
+pub(crate) const REFUSED_AS_REMOVED: &str =
+    "refuses this machine, which was removed from the workforce";
 
 #[derive(Serialize)]
 pub struct SyncView {
@@ -129,60 +143,148 @@ pub fn network_for(relay: Option<&str>) -> anyhow::Result<Network> {
     }
 }
 
+/// The log of a command that syncs, and may write to it in between. The daemon keeps it and talks to
+/// the other devices, or without one this process does both.
+pub(crate) enum OnlineLog {
+    Daemon {
+        client: Box<DaemonClient>,
+        workforce: WorkforceId,
+    },
+    Local(Box<LocalLog>),
+}
+
+pub(crate) struct LocalLog {
+    workforce: WorkforceId,
+    signer: DeviceSigner,
+    actor: Actor,
+    storage: StorageHandle,
+    removal_notice: RemovalNotice,
+    node: Arc<Node<StorageHandle>>,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl OnlineLog {
+    /// Takes over the log of `workspace`; `network` is for a machine without a daemon.
+    pub(crate) fn open(workspace: Workspace, network: Network) -> anyhow::Result<Self> {
+        let store = workspace::store_path(&workspace.data, &workspace.workforce())?;
+        let actor = workspace.actor().clone();
+        let notice = workspace.data.removal_notice(&workspace.workforce());
+        let (replicated, workforce) = workspace.into_replicated();
+        let (replica, signer) = match replicated {
+            Replicated::Daemon(client) => return Ok(Self::Daemon { client, workforce }),
+            Replicated::Local(replica, signer) => (replica, *signer),
+        };
+        // The storage task opens the store again, which only one replica can hold at a time.
+        drop(replica);
+        let storage = StorageHandle::open(store, workforce, listen_from_now(), || None, |_| {})?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        let node = runtime.block_on(async {
+            let node = Node::start(&signer, network)
+                .await
+                .context("starting the network endpoint")?;
+            node.serve(workforce, storage.clone());
+            anyhow::Ok(Arc::new(node))
+        })?;
+        Ok(Self::Local(Box::new(LocalLog {
+            workforce,
+            signer,
+            actor,
+            storage,
+            removal_notice: RemovalNotice::at(notice),
+            node,
+            runtime,
+        })))
+    }
+
+    pub(crate) fn state(&mut self) -> anyhow::Result<State> {
+        match self {
+            Self::Daemon { client, workforce } => Ok(client.state(*workforce)?),
+            Self::Local(local) => Ok(local
+                .storage
+                .with_blocking(|replica| replica.state().clone())?),
+        }
+    }
+
+    /// Syncs with every other device of the workforce.
+    pub(crate) fn sync(&mut self) -> anyhow::Result<Vec<PeerSync>> {
+        match self {
+            Self::Daemon { client, workforce } => Ok(client.sync_now(*workforce)?),
+            Self::Local(local) => {
+                let own = local.signer.key();
+                let peers = local.storage.with_blocking(move |replica| {
+                    let state = replica.state();
+                    peers_of(state, own)
+                        .into_iter()
+                        .map(|peer| (peer, device_label(state, peer)))
+                        .collect()
+                })?;
+                Ok(local.sync_with(peers))
+            }
+        }
+    }
+
+    /// Writes `body` to the log and tells those of `devices` that are still in the workforce. A
+    /// daemon tells them by itself. Returns the event, and what came of telling each device.
+    pub(crate) fn author(
+        &mut self,
+        body: EventBody,
+        devices: Vec<(DeviceKey, String)>,
+    ) -> anyhow::Result<(Event, Vec<PeerSync>)> {
+        match self {
+            Self::Daemon { client, workforce } => {
+                Ok((client.author(*workforce, body)?, Vec::new()))
+            }
+            Self::Local(local) => {
+                let (signer, actor) = (local.signer.clone(), local.actor.clone());
+                let event = local.storage.with_blocking(move |replica| {
+                    replica.author(&signer, actor, wf_store::now_ms(), body)
+                })??;
+                Ok((event, local.sync_with(devices)))
+            }
+        }
+    }
+}
+
+impl LocalLog {
+    fn sync_with(&self, peers: Vec<(DeviceKey, String)>) -> Vec<PeerSync> {
+        self.runtime.block_on(async {
+            let results = sync_all(&self.node, self.workforce, peers).await;
+            self.removal_notice
+                .hear(&self.storage, self.signer.key(), &results)
+                .await;
+            results
+        })
+    }
+}
+
 pub fn sync(json: bool, workspace: Workspace, args: SyncArgs) -> anyhow::Result<()> {
     let network = network_for(args.relay.as_deref())?;
-    let store = workspace::store_path(&workspace.data, &workspace.workforce())?;
+    if args.serve && workspace.follows_daemon() {
+        return Err(advised(
+            "the daemon of this machine is already serving",
+            Remedy::new("leave out --serve"),
+        ));
+    }
     let own = workspace.device_key();
-    let (replicated, workforce) = workspace.into_replicated();
-    let (replica, device) = match replicated {
-        Replicated::Local(replica, device) => (*replica, device),
-        Replicated::Daemon(mut client) => {
-            if args.serve {
-                return Err(advised(
-                    "the daemon of this machine is already serving",
-                    Remedy::new("leave out --serve"),
-                ));
-            }
-            let peers = client.sync_now(workforce)?;
-            let state = client.state(workforce)?;
-            return finish(json, own, &peers, state.event_count(), false);
-        }
-    };
-    let peers: Vec<(DeviceKey, String)> = peers_of(replica.state(), own)
-        .into_iter()
-        .map(|peer| (peer, device_label(replica.state(), peer)))
-        .collect();
-    // The storage task opens the store again, which only one replica can hold at a time.
-    drop(replica);
-    let storage = StorageHandle::open(store, workforce, listen_from_now(), || None, |_| {})?;
-
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(async {
-        let node = Arc::new(
-            Node::start(&device, network)
-                .await
-                .context("starting the network endpoint")?,
+    let mut log = OnlineLog::open(workspace, network)?;
+    if args.serve {
+        eprintln!(
+            "serving as device {} since {}; interrupt to stop",
+            own,
+            timestamp_now()
         );
-        node.serve(workforce, storage.clone());
-        if args.serve {
-            eprintln!(
-                "serving as device {} since {}; interrupt to stop",
-                own,
-                timestamp_now()
-            );
-        }
-        let results = sync_all(&node, workforce, peers).await;
-        let events = storage
-            .with(|replica| replica.state().event_count())
-            .await?;
-        finish(json, own, &results, events, args.serve)?;
-        if args.serve {
-            tokio::signal::ctrl_c().await?;
-        }
-        Ok(())
-    })
+    }
+    let results = log.sync()?;
+    let events = log.state()?.event_count();
+    finish(json, own, &results, events, args.serve)?;
+    if args.serve
+        && let OnlineLog::Local(local) = &log
+    {
+        local.runtime.block_on(tokio::signal::ctrl_c())?;
+    }
+    Ok(())
 }
 
 fn finish(

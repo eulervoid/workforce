@@ -17,7 +17,7 @@ use crate::item::{
 use crate::name::Handle;
 use crate::refs;
 use crate::removal::void_in_history;
-use crate::session::{Ended, Session, Verdict};
+use crate::session::{EndReason, Ended, Session, SessionRole, Verdict};
 use crate::state::{
     AgentDefinition, Announcement, Binding, Feed, FeedHead, ForkState, Invite, Joined, Member,
     Origin, PolicyDoc, State, VoidSubjects, Workforce,
@@ -185,7 +185,7 @@ impl State {
     }
 
     /// Takes in a void event: nothing it says is in the state, but admission still finds what it
-    /// created.
+    /// created, and a target is known to have been where it moved it.
     fn fold_void(&mut self, event: &Event, id: EventId) {
         let Some(workforce) = self.workforce.as_mut() else {
             return;
@@ -232,6 +232,28 @@ impl State {
             EventBody::HoldPlaced(placed) => {
                 workforce.void.holds.insert(id, placed.scope);
             }
+            EventBody::Merged(merged) => {
+                if let Some(onto) = merged.onto {
+                    workforce.move_target_in_vain(TargetMove {
+                        target: merged.target.clone(),
+                        commit: merged.commit,
+                        onto,
+                        cause: MoveCause::Merge { task: merged.task },
+                        device: content.author,
+                        stamp,
+                    });
+                }
+            }
+            EventBody::TargetMoved(moved) => {
+                workforce.move_target_in_vain(TargetMove {
+                    target: moved.target.clone(),
+                    commit: moved.commit,
+                    onto: moved.onto,
+                    cause: MoveCause::Push,
+                    device: content.author,
+                    stamp,
+                });
+            }
             // They create nothing that a later event can name, or only what admission looks for
             // in the causal past, as a comment.
             EventBody::Genesis(_)
@@ -254,8 +276,6 @@ impl State {
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
             | EventBody::Reviewed(_)
-            | EventBody::Merged(_)
-            | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
             | EventBody::CheckRun(_)
             | EventBody::MentionsRead(_)
@@ -388,6 +408,7 @@ impl State {
                 for member in workforce.members.values_mut() {
                     member.devices.remove(&signed.statement.device);
                 }
+                workforce.end_sessions_on(signed.statement.device, stamp);
             }
             EventBody::OwnerAdded(crate::identity::Signed {
                 statement: crate::event::OwnerAdded { principal, .. },
@@ -512,12 +533,14 @@ impl State {
                     .or_default()
                     .insert(session.id);
                 workforce.sessions.insert(session.id, session);
+                // One that started before a removal, and arrives after it, holds the task.
+                if let Some(task) = workforce.tasks.get_mut(&started.task) {
+                    task.settle_state(&workforce.sessions);
+                }
             }
             EventBody::SessionEnded(ended) => {
-                if let Some(session) = workforce.sessions.get_mut(&ended.session)
-                    && session.ended.is_none_or(|earlier| stamp < earlier.stamp)
-                {
-                    session.ended = Some(Ended {
+                if let Some(session) = workforce.sessions.get_mut(&ended.session) {
+                    session.end(Ended {
                         reason: ended.reason,
                         because: ended.because,
                         stamp,
@@ -561,7 +584,7 @@ impl State {
                             Actor::Principal(_) | Actor::Daemon(_) => None,
                         };
                         item.record_move(
-                            StateMove {
+                            StateMove::Moved {
                                 to: TaskState::Open,
                                 by_session,
                             },
@@ -657,7 +680,7 @@ impl State {
                 if let Some(item) = workforce.tasks.get_mut(&moved.task) {
                     item.item.touch(stamp, &content.actor);
                     item.record_move(
-                        StateMove {
+                        StateMove::Moved {
                             to: moved.to,
                             by_session: moved.by_session,
                         },
@@ -843,6 +866,36 @@ impl Workforce {
         if let Some(member) = self.members.get_mut(&binding.principal) {
             member.devices.insert(device);
         }
+    }
+
+    /// Ends the sessions that `device` had when the removal at `stamp` was written, and opens what
+    /// it worked on. Every session of it that counts is folded by now: the removal had seen it.
+    fn end_sessions_on(&mut self, device: DeviceKey, stamp: Stamp) {
+        let mut worked_on = BTreeSet::new();
+        for session in self.sessions.values_mut() {
+            if session.device != device {
+                continue;
+            }
+            session.end(Ended {
+                reason: EndReason::DeviceRemoved,
+                because: None,
+                stamp,
+            });
+            if session.role == SessionRole::Work {
+                worked_on.insert(session.task);
+            }
+        }
+        for task in worked_on {
+            if let Some(task) = self.tasks.get_mut(&task) {
+                task.record_move(StateMove::WorkerRemoved, stamp, &self.sessions);
+            }
+        }
+    }
+
+    /// Records a void move of a target next to the chain of its branch.
+    fn move_target_in_vain(&mut self, step: TargetMove) {
+        let chain = self.target_chains.entry(step.target.clone()).or_default();
+        chain.add_void(step);
     }
 
     /// Records a move of a target in the chain of its branch, and marks the merges that lost a

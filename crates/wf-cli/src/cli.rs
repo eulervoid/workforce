@@ -766,11 +766,28 @@ pub enum DeviceCommand {
     List,
     /// Change what this machine says about itself.
     Edit(DeviceEditArgs),
+    /// Remove a machine that was lost, sold or replaced.
+    ///
+    /// Syncs first, so that as much as possible of what the machine wrote counts, and asks at a
+    /// terminal. Its sessions end, other machines can take its tasks, and no device that knows of
+    /// the removal answers it. Needs your principal key. If the machine held a copy of a principal
+    /// key, that key can add machines again: fork the workforce too.
+    Remove(DeviceRemoveArgs),
     /// Print a git allowed-signers file of the workforce's devices.
     ///
     /// It checks the merges they sign: `wf device allowed-signers > .git/allowed_signers`, then
     /// `git config gpg.ssh.allowedSignersFile .git/allowed_signers`.
     AllowedSigners,
+}
+
+#[derive(Args)]
+pub struct DeviceRemoveArgs {
+    /// The name of the machine or the start of its key, as `wf device list` shows them.
+    pub device: String,
+    /// Use this relay server instead of the default ones. The daemon has its own network, so
+    /// this only matters while it is stopped.
+    #[arg(long, value_name = "URL")]
+    pub relay: Option<String>,
 }
 
 /// Fields that are given replace the current value.

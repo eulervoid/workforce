@@ -184,6 +184,7 @@ fn a_session_in_view_has_a_successor_once_it_ended_and_its_item_went_on() {
         let graph = state.dependency_graph();
         let inbox = state.inbox(fixture.founder.key());
         let sources = Sources {
+            removed_by: None,
             state,
             graph: &graph,
             inbox: &inbox,

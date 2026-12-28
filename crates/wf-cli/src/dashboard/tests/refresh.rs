@@ -214,6 +214,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
     let graph = state.dependency_graph();
     let inbox = state.inbox(fixture.founder.key());
     let sources = Sources {
+        removed_by: None,
         state: &state,
         graph: &graph,
         inbox: &inbox,
@@ -264,6 +265,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
     }];
     let trying = Snapshot::take(
         &Sources {
+            removed_by: None,
             merges: &merging,
             ..sources
         },
@@ -349,6 +351,7 @@ fn the_items_list_holds_the_items_found_in_titles_or_after_slashes_in_the_full_t
     let graph = state.dependency_graph();
     let inbox = state.inbox(fixture.founder.key());
     let sources = Sources {
+        removed_by: None,
         state: &state,
         graph: &graph,
         inbox: &inbox,

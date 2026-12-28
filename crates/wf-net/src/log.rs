@@ -7,6 +7,7 @@ use wf_core::event::Event;
 use wf_core::id::EventId;
 use wf_core::identity::{DeviceKey, Signature};
 use wf_core::invite::JoinRefusal;
+use wf_core::removal::Standing;
 use wf_core::sync::{BatchReceived, Versions};
 
 #[derive(Debug, thiserror::Error)]
@@ -43,8 +44,11 @@ pub trait SyncLog: Send + Sync {
     /// Notes that `device` is there: it is at the other end of a connection just made to sync.
     fn hear(&self, device: DeviceKey);
 
-    /// Whether `device` is bound to a member of this workforce.
-    fn is_bound(&self, device: DeviceKey) -> impl Future<Output = Result<bool, LogError>> + Send;
+    /// What `device` is to this workforce.
+    fn standing_of(
+        &self,
+        device: DeviceKey,
+    ) -> impl Future<Output = Result<Standing, LogError>> + Send;
 
     /// The handshake rules for letting a device join with an invite, at the log's current time.
     fn check_join(

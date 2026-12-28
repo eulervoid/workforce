@@ -572,12 +572,71 @@ async fn a_daemon_follows_a_fork_with_the_history_it_already_has() {
             wf_daemon::PeerOutcome::Synced { received, .. } => {
                 assert!(received <= 1, "the history did not come from the laptop")
             }
-            wf_daemon::PeerOutcome::NoAnswer(_) => unreachable!("reached"),
+            wf_daemon::PeerOutcome::NoAnswer(_) | wf_daemon::PeerOutcome::Removed(_) => {
+                unreachable!("reached")
+            }
         }
     }
     assert!(!followed.history_incomplete());
     assert_eq!(followed.event_count(), forker_state.event_count());
     assert_eq!(followed.tasks().count(), 5);
+}
+
+/// The laptop removed the vm, which cannot learn that from its log: nobody syncs with it any more.
+#[tokio::test]
+async fn a_removed_machine_learns_of_it_as_it_is_refused_and_stops_its_sessions() {
+    if wf_core::testing::skip_without_iroh() {
+        return;
+    }
+    let fixture = Fixture::new(2);
+    let workforce = fixture.workforce();
+    let lost = fixture.devices[1].key();
+    let (_laptop_dir, laptop, laptop_socket) =
+        start_peer_with(&fixture, fixture.devices[0].clone(), |replica| {
+            let removal = fixture.remove_device(0, lost);
+            replica
+                .author(&fixture.devices[0], fixture.founder_actor(), 2_000, removal)
+                .unwrap();
+        })
+        .await;
+    let (vm_dir, vm, vm_socket) = start_peer(&fixture, 1).await;
+    let item = start_work_session(&vm_socket, workforce).await;
+    let session = work_session(&vm_socket, workforce, item).await;
+    vm.node()
+        .await
+        .unwrap()
+        .remember(laptop.node().await.unwrap().local_addr());
+    // The vm tries again as it writes.
+    let socket = vm_socket.clone();
+    blocking(move || connect(&socket).author(workforce, create("more")).unwrap()).await;
+
+    wait_for_session(&vm_socket, workforce, session, false).await;
+    let socket = vm_socket.clone();
+    let (state, started) = blocking(move || {
+        let mut client = connect(&socket);
+        let state = client.state(workforce).unwrap();
+        let agent = wf_core::name::AgentName::new("coder").unwrap();
+        let started = client.start_session(workforce, agent, item, None);
+        (state, started)
+    })
+    .await;
+    let refused = started.expect_err("a removed machine starts no agents");
+    assert!(
+        refused.to_string().contains("this machine was removed"),
+        "{refused}"
+    );
+    // The log does not say it, but what is kept beside it does, also after a restart.
+    assert!(state.removal_of(lost).is_none());
+    let kept = DataDir::new(vm_dir.path().to_path_buf()).removal_notice(&workforce);
+    let notice = wf_daemon::RemovalNotice::at(kept);
+    assert_eq!(notice.removed_by(&state, lost), Some(fixture.founder.key()));
+    let socket = laptop_socket.clone();
+    let state = blocking(move || connect(&socket).state(workforce).unwrap()).await;
+    assert_eq!(
+        state.event_count(),
+        2,
+        "the laptop took nothing from the vm"
+    );
 }
 
 async fn start_empty(

@@ -1744,6 +1744,44 @@ mod tests {
         );
     }
 
+    /// Device 1 merged after this device last saw it, and the principal removed it before that
+    /// merge was known: the branch, which followed the merge, goes back, and nobody takes the
+    /// merge for a push.
+    #[tokio::test]
+    async fn the_branch_goes_back_from_a_void_merge_of_a_removed_device() {
+        let mut scene = Scene::new().await;
+        let main = scene.tip_at_main().await;
+        // Not here, so that the dispatcher does not merge it again behind the test's back.
+        let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
+        let (item, _) = scene.submitted(reviewed).await;
+        let before = scene.state().await;
+
+        let merge = scene.commit("merge");
+        scene.fetch("merge", "refs/test/merge");
+        let daemon = scene.daemon_actor();
+        scene
+            .write(1, daemon.clone(), merged_onto(item, reviewed, merge, main))
+            .await;
+        scene.write(1, daemon, moved(item, TaskState::Done)).await;
+        assert_eq!(scene.follow().await, Some(merge));
+
+        let lost = scene.fixture.devices[1].key();
+        let removed = scene.fixture.remove_device(0, lost);
+        let removal = scene.fixture.author(&before, 0, scene.clock + 1, removed);
+        scene.receive(removal).await;
+        assert_eq!(scene.follow().await, Some(main));
+        assert_eq!(scene.main(), main);
+        let state = scene.state().await;
+        assert_eq!(state.target_commit(&main_branch()), Some(main));
+        assert_eq!(state.live_state(item), Some(TaskState::Review));
+        assert!(
+            state
+                .pending_merges()
+                .iter()
+                .any(|pending| pending.item == item && pending.commit == reviewed)
+        );
+    }
+
     fn into_release(title: &str) -> EventBody {
         into_target(create(title), "release")
     }

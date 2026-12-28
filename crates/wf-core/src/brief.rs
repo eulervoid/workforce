@@ -139,7 +139,8 @@ impl Brief {
                             | EndReason::Diagnosed
                             | EndReason::MachineFault(_)
                             | EndReason::LeaseExpired
-                            | EndReason::Outclaimed => None,
+                            | EndReason::Outclaimed
+                            | EndReason::DeviceRemoved => None,
                         }
                     })
                     .collect();

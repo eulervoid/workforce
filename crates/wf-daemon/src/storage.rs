@@ -13,6 +13,7 @@ use wf_core::event::Event;
 use wf_core::id::{EventId, ItemId, WorkforceId};
 use wf_core::identity::{DeviceKey, Signature};
 use wf_core::invite::JoinRefusal;
+use wf_core::removal::Standing;
 use wf_core::sync::{BatchReceived, Versions};
 use wf_net::{LogError, SyncLog};
 use wf_store::{HistorySource, OpenError, RedbStore, Replica, StoreError};
@@ -250,9 +251,9 @@ impl SyncLog for StorageHandle {
         lock(&self.listener).hear(device, wf_store::now_ms());
     }
 
-    async fn is_bound(&self, device: DeviceKey) -> Result<bool, LogError> {
+    async fn standing_of(&self, device: DeviceKey) -> Result<Standing, LogError> {
         Ok(self
-            .with(move |replica| replica.state().principal_of(&device).is_some())
+            .with(move |replica| replica.state().standing_of(device))
             .await?)
     }
 

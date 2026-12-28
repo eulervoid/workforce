@@ -471,7 +471,8 @@ pub fn event_view(
                 | EndReason::Diagnosed
                 | EndReason::MachineFault(_)
                 | EndReason::LeaseExpired
-                | EndReason::Outclaimed => None,
+                | EndReason::Outclaimed
+                | EndReason::DeviceRemoved => None,
             },
             because: because(ended.because),
         }),

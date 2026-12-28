@@ -161,6 +161,8 @@ pub enum Invalid {
         "session {0} runs on another device: only a daemon of its principal ends it, and only as `LeaseExpired`"
     )]
     EndsSessionOfAnotherDevice(SessionId),
+    #[error("only the removal of its device ends session {0} as `DeviceRemoved`")]
+    EndedByNoRemoval(SessionId),
     #[error(
         "only the device that runs a work session names a head, on a comment on its task or at its end"
     )]
@@ -288,6 +290,8 @@ pub enum PolicyViolation {
     UnknownSession(SessionId),
     #[error("session {} is not live on this device", .0.short())]
     SessionNotLive(SessionId),
+    #[error("this device was removed by {by}, so nothing written here counts")]
+    AuthorRemoved { by: String },
     #[error("an agent cannot write {0}")]
     AgentCannotWrite(&'static str),
     #[error("a session cannot end another session")]
@@ -438,6 +442,7 @@ impl PolicyViolation {
             | Self::UnknownStep(_)
             | Self::UnknownSession(_)
             | Self::SessionNotLive(_)
+            | Self::AuthorRemoved { .. }
             | Self::AgentCannotWrite(_)
             | Self::SessionEndsAnother
             | Self::SessionFinishesItsTask
@@ -1123,7 +1128,9 @@ impl State {
                     && ended.reason == EndReason::LeaseExpired
                     && session.agent().principal
                         == workforce.canonical(&event.content.actor.principal());
-                if elsewhere && !takes_over {
+                if ended.reason == EndReason::DeviceRemoved {
+                    Err(Invalid::EndedByNoRemoval(ended.session))
+                } else if elsewhere && !takes_over {
                     Err(Invalid::EndsSessionOfAnotherDevice(ended.session))
                 } else if ended.head.is_some() && (session.role() != SessionRole::Work || elsewhere)
                 {
@@ -1462,6 +1469,11 @@ impl State {
         let Some(workforce) = &self.workforce else {
             return Ok(());
         };
+        if let Some(removal) = self.removal_of(author) {
+            return Err(PolicyViolation::AuthorRemoved {
+                by: self.principal_label(&removal.by()),
+            });
+        }
         let Actor::Agent { session, .. } = actor else {
             return match body {
                 EventBody::Reviewed(review) if review.verdict == Verdict::Escalate => {

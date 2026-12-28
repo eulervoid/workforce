@@ -190,6 +190,7 @@ fn events_and_status() {
             &scenario.state,
             &scenario.state.dependency_graph(),
             view::StatusContext {
+                removed_by: None,
                 machine_faults: &Default::default(),
                 merges: &[],
                 awaited: &[],
@@ -264,6 +265,7 @@ fn a_pull_request_at_the_origin() {
         &state,
         &state.dependency_graph(),
         view::StatusContext {
+            removed_by: None,
             inbox: &state.inbox(fixture.founder.key()),
             machine_faults: &Default::default(),
             merges: &merges,

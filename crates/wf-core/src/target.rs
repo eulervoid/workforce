@@ -67,6 +67,9 @@ pub enum MoveCause {
 pub(crate) struct TargetChain {
     /// Every move of the branch that names the tip it moved from, on the chain or not.
     moves: BTreeMap<EventId, TargetMove>,
+    /// The void moves of removed devices: never on the chain, but a repository may still be where
+    /// they left it.
+    void: BTreeMap<EventId, TargetMove>,
     /// The moves on the chain, oldest first, made again from `moves` whenever one is added.
     chain: Vec<EventId>,
     /// The `onto` of every move, so that it shows at once whether a new one only extends the
@@ -107,6 +110,22 @@ impl TargetChain {
         } else {
             self.chain = self.made_again();
             Added::MadeAgain
+        }
+    }
+
+    pub(crate) fn add_void(&mut self, step: TargetMove) {
+        self.void.insert(step.stamp.id, step);
+    }
+
+    /// Where the branch is: at the end of the chain, or while only void moves are known, where
+    /// the first of them found it. `None` when that one only says where the branch began.
+    fn commit(&self) -> Option<CommitId> {
+        match self.tip() {
+            Some(tip) => Some(tip.commit),
+            None => {
+                let first = self.void.values().min_by_key(|step| step.stamp)?;
+                (first.commit != first.onto).then_some(first.onto)
+            }
         }
     }
 
@@ -307,10 +326,11 @@ impl State {
         (target != policy_target).then(|| target.clone())
     }
 
-    /// Where the branch `target` is, as the log says: the end of its chain. `None` until a move of
-    /// it names the tip it moved from.
+    /// Where the branch `target` is, as the log says: the end of its chain, or where it was before
+    /// the void moves of a removed device when there are no others. `None` until a move of it names
+    /// the tip it moved from.
     pub fn target_commit(&self, target: &BranchName) -> Option<CommitId> {
-        self.target_tip(target).map(|step| step.commit)
+        self.target_chain(target)?.commit()
     }
 
     /// The move at the end of the chain of `target`, whose `commit` is where the branch is.
@@ -328,11 +348,12 @@ impl State {
             .flat_map(|workforce| workforce.target_chains.values())
     }
 
-    /// Every move of `target` the log names, on its chain or not, by event id.
+    /// Every move of `target` the log names, on its chain or not, the void ones of removed devices
+    /// too.
     pub fn target_moves(&self, target: &BranchName) -> impl Iterator<Item = &TargetMove> {
         self.target_chain(target)
             .into_iter()
-            .flat_map(TargetChain::moves)
+            .flat_map(|chain| chain.moves().chain(chain.void.values()))
     }
 
     /// Every commit `target` was at on its chain, from where it started to its end. Without a
@@ -364,13 +385,15 @@ impl State {
     }
 
     /// The items done whose merge lost a fork, that the daemon on `device` moves back to `review`,
-    /// where they wait for their merge again: those whose merge it made, and those of a device of
-    /// its principal that is gone, as `presence` says at `now_ms`, which may never return to. Only
-    /// the latest merge of an item counts, so an item merged again since stays done.
+    /// where they wait for their merge again: those whose merge it made, those of a device of its
+    /// principal that is gone, as `presence` says at `now_ms`, which may never return to, and those
+    /// of any device that was removed. Only the latest merge of an item counts, so an item merged
+    /// again since stays done.
     pub fn lost_merges(&self, device: DeviceKey, presence: &Presence, now_ms: u64) -> Vec<TaskId> {
         let (principal, lease) = (self.principal_of(&device), self.lease());
         let sends_back = |maker: DeviceKey| {
             maker == device
+                || self.is_removed(maker)
                 || (principal.is_some()
                     && self.principal_of(&maker) == principal
                     && presence.gone(maker, lease, now_ms))
@@ -440,9 +463,12 @@ impl State {
         from.onto
     }
 
-    /// Whether `device` meets the policy's `[merge] requires` with its hardware, so that it may
-    /// claim merges and make them.
+    /// Whether `device` meets the policy's `[merge] requires` with its hardware and was not removed,
+    /// so that it may claim merges and make them.
     pub fn may_merge(&self, device: DeviceKey) -> bool {
+        if self.is_removed(device) {
+            return false;
+        }
         let Some(policy) = self.policy().map(|document| &document.policy) else {
             return false;
         };

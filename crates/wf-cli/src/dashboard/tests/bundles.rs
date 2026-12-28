@@ -358,6 +358,7 @@ impl Planned {
         let graph = self.state.dependency_graph();
         let inbox = self.state.inbox(self.fixture.founder.key());
         let sources = Sources {
+            removed_by: None,
             state: &self.state,
             graph: &graph,
             inbox: &inbox,

@@ -291,6 +291,12 @@ impl Daemon {
         }
         drop(self.starts_held.read().await);
         let state = self.snapshot(loaded).await?;
+        if (loaded.removal_notice)
+            .removed_by(&state, self.device())
+            .is_some()
+        {
+            return Err(SessionError::MachineRemoved);
+        }
         if role == SessionRole::Work {
             state.ensure_unblocked(item)?;
         }
@@ -302,21 +308,22 @@ impl Daemon {
         let (presence, now_ms) = self.presence_now();
         let takeover = state.claimable(item, &role, self.device(), &presence, now_ms)?;
         // What the log names as the start of the work, or as the work to review, has to be here.
-        let head = state.work_head(item);
-        match &role {
+        let head = match &role {
             SessionRole::Work => {
-                if let Some(head) = head {
-                    self.require_commit(workforce, head).await?;
-                }
+                self.head_to_start_on(workforce, loaded, &state, item)
+                    .await?
             }
             SessionRole::Review {
                 commit: Some(commit),
                 ..
-            } => self.require_commit(workforce, *commit).await?,
+            } => {
+                self.require_commit(workforce, *commit).await?;
+                None
+            }
             SessionRole::Review { commit: None, .. }
             | SessionRole::Supervise
-            | SessionRole::Diagnose => {}
-        }
+            | SessionRole::Diagnose => None,
+        };
         let needs_target = match &role {
             SessionRole::Work
             | SessionRole::Review {

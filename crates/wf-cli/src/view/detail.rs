@@ -644,6 +644,7 @@ pub(super) fn activity_views(
                         Some(holder) => format!("lost its claim to {holder}, which claimed first"),
                         None => "lost its claim to an earlier session".into(),
                     },
+                    EndReason::DeviceRemoved => "ended: its device was removed".into(),
                 };
                 let summary = match moved_to {
                     Some(to) => format!("{ended} → {to}"),

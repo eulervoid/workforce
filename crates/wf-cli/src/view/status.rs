@@ -12,7 +12,7 @@ use wf_core::commits::{AwaitedCommit, Fetching, Naming};
 use wf_core::dispatch::UnmetRequirements;
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{BundleId, HashId, TaskId};
-use wf_core::identity::{Actor, AgentId, DeviceKey};
+use wf_core::identity::{Actor, AgentId, DeviceKey, PrincipalKey};
 use wf_core::inbox::{InboxEntry, Waiting};
 use wf_core::item::{BundleState, TaskEntry, TaskState};
 use wf_core::name::{AgentName, ReviewStepName};
@@ -183,7 +183,9 @@ pub enum Flag {
         seq: u64,
     },
     InviteUsedTwice {
-        device: String,
+        device: DeviceKey,
+        /// The device with its member.
+        label: String,
     },
     Fork {
         by: String,
@@ -202,6 +204,10 @@ pub enum Flag {
     /// Agents run in a nono that is newer than any wf was tested with.
     UntestedNono {
         version: wf_nono::Version,
+    },
+    /// This machine was removed from the workforce.
+    ThisMachineRemoved {
+        by: String,
     },
 }
 
@@ -317,6 +323,7 @@ impl Flag {
             Flag::ForkWithoutYou { .. } => "fork without you",
             Flag::GhUnusable { .. } => "no usable gh",
             Flag::UntestedNono { .. } => "untested nono",
+            Flag::ThisMachineRemoved { .. } => "machine removed",
         }
     }
 
@@ -389,8 +396,8 @@ impl Flag {
             Flag::Equivocation { device, seq } => format!(
                 "device {device} wrote two different events with seq {seq}; it was cloned or restored from a snapshot"
             ),
-            Flag::InviteUsedTwice { device } => {
-                format!("device {device} was bound with an invite that two devices used")
+            Flag::InviteUsedTwice { label, .. } => {
+                format!("device {label} was bound with an invite that two devices used")
             }
             Flag::Fork { by, to } => format!("{by} forked this workforce to {to}"),
             Flag::ForkWithoutYou { by, to } => format!(
@@ -408,6 +415,9 @@ impl Flag {
                 format!("merge mode `origin` opens pull requests with `gh`, {why}")
             }
             Flag::UntestedNono { version } => wf_nono::untested_note(version),
+            Flag::ThisMachineRemoved { by } => format!(
+                "{by} removed this machine from the workforce: it starts no agents, no device answers it, and nothing written here counts"
+            ),
         }
     }
 
@@ -423,7 +433,9 @@ impl Flag {
             Flag::UnreadablePolicy { .. } | Flag::UnknownPolicyKeys { .. } => {
                 vec!["wf policy edit".to_string()]
             }
-            Flag::InviteUsedTwice { .. } => vec!["wf fork --exclude".to_string()],
+            Flag::InviteUsedTwice { device, .. } => {
+                vec![format!("wf device remove {}", device.fmt_short())]
+            }
             Flag::Fork { to, .. } => vec![format!("wf fork accept {to}")],
             Flag::InFinishedBundle { item, .. } => {
                 vec![format!("wf task edit {} --no-bundle", item.short())]
@@ -440,6 +452,7 @@ impl Flag {
             | Flag::IgnoredDependency { .. }
             | Flag::ForkWithoutYou { .. }
             | Flag::UntestedNono { .. }
+            | Flag::ThisMachineRemoved { .. }
             | Flag::Equivocation { .. } => Vec::new(),
         }
     }
@@ -461,7 +474,8 @@ impl Flag {
             | Flag::Fork { .. }
             | Flag::ForkWithoutYou { .. }
             | Flag::GhUnusable { .. }
-            | Flag::UntestedNono { .. } => None,
+            | Flag::UntestedNono { .. }
+            | Flag::ThisMachineRemoved { .. } => None,
         }
     }
 }
@@ -484,7 +498,7 @@ impl fmt::Display for Flag {
             Flag::Unstaffed { item, .. } => {
                 write!(formatter, "{what}; {}", staffing_advice(*item))
             }
-            Flag::InviteUsedTwice { .. } => write!(formatter, "{what}; {commands} removes one"),
+            Flag::InviteUsedTwice { .. } => write!(formatter, "{what}; {commands} removes it"),
             Flag::Fork { .. } => write!(formatter, "{what}; {commands} follows it"),
             Flag::InFinishedBundle { .. } => {
                 write!(formatter, "{what}; finish or cancel it, or {commands}")
@@ -495,6 +509,7 @@ impl fmt::Display for Flag {
             | Flag::RefusedEvents { .. }
             | Flag::IgnoredDependency { .. }
             | Flag::ForkWithoutYou { .. }
+            | Flag::ThisMachineRemoved { .. }
             | Flag::Equivocation { .. }
             | Flag::UntestedNono { .. }
             | Flag::GhUnusable { .. } => write!(formatter, "{what}; {commands}"),
@@ -765,6 +780,8 @@ pub struct StatusContext<'a> {
     pub merges: &'a [MergeProgress],
     /// The commits the log names that this device has not got yet.
     pub awaited: &'a [AwaitedCommit],
+    /// Who removed this machine from the workforce, once it knows of it.
+    pub removed_by: Option<PrincipalKey>,
     /// What keeps `gh` from opening pull requests on this machine, where merge mode `origin` needs
     /// it here. Only `wf status` asks `gh`.
     pub gh: Option<GhProblem>,
@@ -828,7 +845,7 @@ pub struct DeviceStatus {
 
 /// Whether a device is there, as far as this machine knows. Written as `presence` with its name,
 /// and `last_seen` beside it where there is one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "presence", rename_all = "snake_case")]
 pub enum DevicePresence {
     /// The device that asks.
@@ -841,6 +858,31 @@ pub enum DevicePresence {
     /// Silent for longer than the lease: another device of its principal takes over what its
     /// sessions claim.
     Gone { last_seen: Option<Timestamp> },
+    /// It was removed from the workforce, and no device answers it.
+    Removed {
+        #[serde(flatten)]
+        removal: RemovalView,
+        at: Timestamp,
+    },
+}
+
+/// Who removed a device, and how much of what it wrote does not count, as it was not here when it
+/// was removed: `removed by @ada, 3 of its events are void`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RemovalView {
+    pub removed_by: String,
+    pub void_events: usize,
+}
+
+impl fmt::Display for RemovalView {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "removed by {}", self.removed_by)?;
+        match self.void_events {
+            0 => Ok(()),
+            1 => formatter.write_str(", 1 of its events is void"),
+            several => write!(formatter, ", {several} of its events are void"),
+        }
+    }
 }
 
 impl DevicePresence {
@@ -853,6 +895,18 @@ impl DevicePresence {
         presence: Option<&Presence>,
         now_ms: u64,
     ) -> Self {
+        if let Some(removal) = state.removal_of(device) {
+            return DevicePresence::Removed {
+                removal: RemovalView {
+                    removed_by: state.actor_label(&Actor::Principal(removal.by())),
+                    void_events: state
+                        .void_events()
+                        .find(|(author, _)| *author == device)
+                        .map_or(0, |(_, events)| events.len()),
+                },
+                at: timestamp_ms(removal.stamp.hlc.wall_ms()),
+            };
+        }
         if Some(device) == own {
             return DevicePresence::ThisDevice;
         }
@@ -909,6 +963,7 @@ impl StartsElsewhere {
                         .entry(agent)
                         .or_default()
                         .push(state.device_name(info.device)),
+                    DevicePresence::Removed { .. } => {}
                     DevicePresence::ThisDevice
                     | DevicePresence::Unknown
                     | DevicePresence::There { .. } => return StartsElsewhere::There,
@@ -983,6 +1038,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         awaited,
         checkout_targets,
         inbox,
+        removed_by,
         gh,
         untested_nono,
     } = context;
@@ -1049,6 +1105,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         }
         let hosted = state.devices().any(|device| {
             device.principal == id.principal
+                && device.removed.is_none()
                 && device
                     .profile
                     .is_some_and(|profile| profile.agents.contains_key(&id.name))
@@ -1087,18 +1144,24 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             seq,
         });
     }
-    for info in state.devices().filter(|info| info.invite_redeemed_twice) {
+    for info in state
+        .devices()
+        .filter(|info| info.invite_redeemed_twice && info.removed.is_none())
+    {
         flagged.push(Flag::InviteUsedTwice {
-            device: device_label(state, info.device),
+            device: info.device,
+            label: device_label(state, info.device),
         });
     }
-    let devices = state
+    let mut devices: Vec<DeviceStatus> = state
         .devices()
         .map(|info| DeviceStatus {
             name: state.device_name(info.device),
             presence: DevicePresence::of(state, info.device, own, presence, now_ms),
         })
         .collect();
+    // The removed ones last.
+    devices.sort_by_key(|device| matches!(device.presence, DevicePresence::Removed { .. }));
     for announcement in state.announcements() {
         let by = state.actor_label(&Actor::Principal(announcement.by));
         let to = announcement.to.to_string();
@@ -1109,6 +1172,11 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             Flag::ForkWithoutYou { by, to }
         } else {
             Flag::Fork { by, to }
+        });
+    }
+    if let Some(by) = removed_by {
+        flagged.push(Flag::ThisMachineRemoved {
+            by: state.actor_label(&Actor::Principal(by)),
         });
     }
     if let Some(problem) = gh {
@@ -1167,7 +1235,9 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     let elsewhere = StartsElsewhere::of(state, own, presence, now_ms);
     let unknown_harness_stops_some = own.is_some_and(|device| takes_here(device, true));
     let warned = checkout_targets.iter().find(|target| target.warns());
-    let next = if let Some(target) = warned {
+    let next = if removed_by.is_some() {
+        None
+    } else if let Some(target) = warned {
         Some(target.to_string())
     } else if let Some(hold) = own.and_then(|device| state.holds_on(device).next()) {
         Some(format!(
@@ -1293,6 +1363,7 @@ mod tests {
     use wf_core::crdt::SetChange;
     use wf_core::event::{AgentDefined, Change, DeviceProfile, EventBody};
     use wf_core::name::{AgentName, HarnessName, Requirement};
+    use wf_core::state::Trust;
     use wf_core::testing::*;
 
     use super::*;
@@ -1344,6 +1415,7 @@ mod tests {
             state,
             &state.dependency_graph(),
             StatusContext {
+                removed_by: None,
                 machine_faults,
                 merges: &[],
                 awaited: &[],
@@ -1386,6 +1458,7 @@ mod tests {
             state,
             &state.dependency_graph(),
             StatusContext {
+                removed_by: None,
                 machine_faults: &MachineFaults::default(),
                 merges: &[],
                 awaited: &[],
@@ -1771,5 +1844,61 @@ mod tests {
         .unwrap();
         assert_eq!(json["presence"], "gone");
         assert_eq!(json["last_seen"], "2023-11-14T22:13:21Z");
+    }
+    #[test]
+    fn a_removed_device_is_listed_last_with_who_removed_it_and_how_many_of_its_events_are_void() {
+        let fixture = Fixture::new(3);
+        let mut state = fixture.state();
+        fixture.apply(&mut state, 1, 2_000, hosting("lost", "", &[]));
+        fixture.apply(&mut state, 2, 2_001, hosting("vm", "", &[]));
+        let mut before = state.clone();
+        let removal = fixture.remove_device(0, fixture.devices[1].key());
+        fixture.apply(&mut state, 0, 3_000, removal);
+        let removed = |state: &State| {
+            let views = crate::devices::device_views(state, fixture.devices[0].key(), None, 0);
+            let table = crate::render::devices(&views);
+            assert!(table.contains("lost (removed)"), "{table}");
+            let last = views.into_iter().next_back().unwrap();
+            assert_eq!(last.name.as_deref(), Some("lost"));
+            assert!(table.contains("removed by @ada"), "{table}");
+            last.presence
+        };
+        let DevicePresence::Removed { removal, .. } = removed(&state) else {
+            panic!("the last one was removed");
+        };
+        assert_eq!(removal.to_string(), "removed by @ada");
+
+        // Two events it wrote without anyone hearing of them arrive after all.
+        for now_ms in [2_500, 2_501] {
+            let late = fixture.apply(&mut before, 1, now_ms, create("late"));
+            state.receive(late, Trust::Untrusted).unwrap();
+        }
+        let presence = removed(&state);
+        let json = serde_json::to_value(DeviceStatus {
+            name: "lost".into(),
+            presence,
+        })
+        .unwrap();
+        assert_eq!(json["presence"], "removed");
+        assert_eq!(json["removed_by"], "@ada");
+        assert_eq!(json["void_events"], 2);
+        assert_eq!(json["at"], "1970-01-01T00:00:03Z");
+    }
+
+    #[test]
+    fn an_agent_only_a_removed_device_hosts_is_flagged() {
+        let fixture = Fixture::new(2);
+        let mut state = fixture.state();
+        fixture.apply(&mut state, 0, 2_000, agent(StartMode::Auto));
+        fixture.apply(&mut state, 1, 2_001, hosting("vm", "", &["coder"]));
+        assert_eq!(flagged(&fixture, &state), Vec::<String>::new());
+        let removal = fixture.remove_device(0, fixture.devices[1].key());
+        fixture.apply(&mut state, 0, 3_000, removal);
+        assert_eq!(
+            flagged(&fixture, &state),
+            [
+                "agent coder starts automatically but no device hosts it; `wf device edit --agent coder=1`"
+            ]
+        );
     }
 }

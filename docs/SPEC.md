@@ -122,6 +122,7 @@ harnesses inherit it rather than the 256 a macOS terminal gives; it logs a warni
 | `<wf>/store.redb` | the event store |
 | `<wf>/git` | wf's own bare repository: the target and the task branches, and nothing else (section 10) |
 | `<wf>/repos/` | the repository of each task's agent and the repositories and directories of other sessions (section 10) |
+| `<wf>/removal` | the signed removal of this machine, once another device refused it with that (section 14) |
 | `<wf>/transcripts/` | ACP transcripts and resume records of sessions (local, never synced) |
 | `<wf>/transcript-copies/` | copies of the transcripts of other devices' sessions, a cache |
 | `<wf>/snapshots/` | the snapshots of each task's work, committed or not (section 10; local, never synced) |
@@ -305,7 +306,8 @@ removal that never saw it.
   an author had seen, so that would void nearly everyone's later work.
 
 A device with a copy of the principal key can sign removals and invites, so removing it is not
-enough: that still takes a fork (section 7). A removal cannot be undone, and a device whose join is
+enough: that still takes a fork (section 7). The log does not say which machines hold a copy, since
+the principal may have copied it by hand, so `wf device remove` always says so. A removal cannot be undone, and a device whose join is
 void cannot join again: a join is the first event of a feed, and there is one device key per machine.
 A new member whose join was void needs a new principal key too, as admission still knows the old one
 as a member.
@@ -1076,6 +1078,7 @@ an agent taken off a device stays off it.
 | `MachineFault` | `LoginLapsed`, `UsageLimit`, `NoSpace`, `HarnessUnreachable` or `HarnessUnknown` (no command is known that starts it): the machine, not the attempt |
 | `LeaseExpired` | another device took over what the session claimed, after the lease of the session's device ran out |
 | `Outclaimed` | an earlier claim on the same thing arrived |
+| `DeviceRemoved` | its device was removed from the workforce; read from the removal, no `SessionEnded` says it |
 
 **Ending moves the task first.** `after_end` in `wf-core::lifecycle` says what happens to the task:
 back to open, to review, merge then done, or nothing. The daemon writes that move while the session
@@ -1147,6 +1150,14 @@ itself), so what they committed reaches every device (section 10) and the brief 
 names it, to rebase onto. A head named that way counts as of the takeover, so the next session goes on
 from what the sessions after the takeover named, if they did. The overlap is accepted, not prevented: for a few minutes two sessions may
 work on one thing. `LeaseExpired` and `Outclaimed`, like `Interrupted`, cost no recovery step.
+
+**A removed device** (section 5) has no lease to wait for. The fold ends its live sessions as of the
+removal (`DeviceRemoved`) and puts an active task they held back to open, the same on every device
+and without an event, since the removal may arrive while no daemon of its principal runs. So its
+tasks can be taken at once. It hosts no agents, is asked for no commits and has no part in placement,
+and its claims on merges are free (section 10). A commit that only it had is unavailable: a session
+starts from the last head of the task that others can have, and a submission it alone had waits for
+the principal.
 
 **Coming back.** A daemon that starts may have a log from long ago, so before it resumes or starts
 any session, by hand too, it hears from the other devices: until it reached one at least, which has
@@ -2974,7 +2985,7 @@ member is at the end.
    need a clock and coordination, and admission must depend on neither. The member reserves an invite
    for the first device that proves it (in memory). A leaked code redeemed through two members that
    cannot see each other binds both devices, on every peer alike, and both are flagged; the fix is
-   `wf fork --exclude`.
+   `wf device remove` for the one that does not belong.
 4. The joiner receives the log, writes `DeviceBound` and its `DeviceProfile`, and pushes them back on
    the same stream. Joining is idempotent for the same device, and goes through the daemon when one
    runs. `wf join` writes `.workforce.toml` only once it joined, so a join that failed can be
@@ -2997,6 +3008,24 @@ the others bind their devices to it.
 
 *Planned:* an interactive join that offers to host agents and install a service,
 mDNS for LAN-only use.
+
+### Removing
+
+`wf device remove <device>` writes the `DeviceRemoved` of section 5, on a machine with the principal
+key. It refuses the machine it runs on, one the caller may not remove (section 5), and one that is removed
+already.
+
+1. It syncs with every device it reaches, the one to be removed too: what the removal has seen of its
+   work counts, and the rest is void.
+2. It says what follows: the sessions that end, whether the machine synced, which other devices did
+   not and so serve it until they do, and that whoever has a copy of the principal key can add
+   machines again, with the fork that helps then. At a terminal it asks; elsewhere it goes on, and
+   `--json` has the same in fields (`ended_sessions`, `not_synced`, `unreached`, `key_warning`).
+3. It writes the event. A daemon announces it as any write; without one the command syncs once more
+   with the devices it reached.
+
+A machine that was removed cannot join again with its device key. `wf device list`, `wf status` and
+the dashboard list it last, as removed, by whom, and how many of its events are void.
 
 ### Sync
 
@@ -3053,6 +3082,14 @@ mDNS for LAN-only use.
   ("last seen", kept in memory) can be trusted.
 * **Members only**: each protocol handler rejects endpoints that are not bound devices of a workforce
   the node serves; sync checks again once the workforce is named. Join is open, and checks the invite.
+* **A removed device is refused on every protocol**, sync, git, query and join, by each device that
+  knows of the removal, and its gossip announcements are dropped. A join answers so; the others close the connection with code
+  410 and the signed `DeviceRemoved` as the reason, since the removed device can no longer learn of
+  it from the log. It checks the signature, that its principal or an owner it knows of signed it, and that its
+  own log does not hold that removal as void, and then keeps it in `<wf>/removal`. From then on it
+  stops its sessions, starts none and dials nobody by itself; `wf status` there says who removed it,
+  and `wf sync` asks once more. What is on its disk stays. No device dials a removed one. A device that has not heard of the removal
+  serves it until it syncs; what it writes meanwhile is void, but it can read on.
 * **The network is off until it is needed.** A daemon starts no endpoint and no gossip for a
   workforce with one device and no open invite; `wf invite` turns it on.
 * `wf sync` syncs once without a daemon (`--serve` keeps listening), and says for each device whether
@@ -3150,7 +3187,7 @@ wf work brief | submit | release                            # agents, inside a s
 wf permissions test [--command <cmd>]
 wf sandbox init | check
 wf daemon start | stop | restart | status | log | run
-wf sync [--serve] | invite device | invite member <handle> | join <code> | device list | edit | allowed-signers
+wf sync [--serve] | invite device | invite member <handle> | join <code> | device list | edit | remove <device> | allowed-signers
 wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <name>] | fork accept <id> | fork list
 ```
 

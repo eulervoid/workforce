@@ -833,15 +833,19 @@ fn device_line(device: &DeviceStatus, names: usize, now_ms: u64) -> Line<'static
     };
     let padding = names.saturating_sub(textwrap::core::display_width(&device.name));
     let name = Span::raw(format!(" {}{}  ", device.name, " ".repeat(padding)));
-    match device.presence {
+    match &device.presence {
         DevicePresence::Gone { last_seen } => Line::from(vec![
             name,
             themed("gone", theme::warning()),
-            Span::raw(format!(" · {}", seen(last_seen))).themed(theme::text_dimmed()),
+            Span::raw(format!(" · {}", seen(*last_seen))).themed(theme::text_dimmed()),
         ]),
         DevicePresence::There { last_seen } => Line::from(vec![
             name,
-            Span::raw(seen(last_seen)).themed(theme::text_dimmed()),
+            Span::raw(seen(*last_seen)).themed(theme::text_dimmed()),
+        ]),
+        DevicePresence::Removed { removal, .. } => Line::from(vec![
+            name,
+            Span::raw(removal.to_string()).themed(theme::text_dimmed()),
         ]),
         DevicePresence::Unknown => Line::from(vec![
             name,

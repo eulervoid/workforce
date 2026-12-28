@@ -1,5 +1,5 @@
 //! An iroh endpoint serving workforces: the device key is the endpoint key, and every protocol
-//! but joining refuses endpoints that are not bound devices of a member.
+//! but joining refuses endpoints that are not bound devices of a member, or were removed.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -14,11 +14,14 @@ use iroh::endpoint::{
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr};
 use serde::{Deserialize, Serialize};
+use wf_core::event::DeviceRemoved;
 use wf_core::id::{SessionId, TaskId, WorkforceId};
-use wf_core::identity::{DeviceKey, DeviceSigner, KeyError};
+use wf_core::identity::{DeviceKey, DeviceSigner, KeyError, Signed};
 use wf_core::invite::{InviteCode, JoinRefusal};
+use wf_core::removal::Standing;
 use wf_core::session::CommentSnapshot;
 
+use crate::admission::{Refusal, admit};
 use crate::git::{self, GIT_ALPN, GitError, GitRequest, GitSource, read_git_request};
 use crate::gossip::{GOSSIP_ALPN, HeadsTopic, topic_id};
 use crate::join::{JOIN_ALPN, JoinFailure, JoinHandler, JoinRequest, Reservations, run_join};
@@ -34,7 +37,6 @@ use crate::sync::{IDLE_TIMEOUT, SYNC_ALPN, SyncError, SyncReport, initiate, read
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Without those a connection works at once or not at all.
 const DIRECT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const FORBIDDEN: u32 = 403;
 const NOT_SERVED: u32 = 404;
 const BUSY: u32 = 429;
 pub(crate) const FAILED: u32 = 500;
@@ -59,6 +61,13 @@ pub enum NetError {
     /// The peer answered, but does not speak this version of the protocol.
     #[error("{peer} runs another version of wf, which does not speak `{protocol}`")]
     OtherVersion { peer: String, protocol: String },
+    /// The peer refuses this device, as it was removed. Whoever acts on it checks first that
+    /// `removal` shows it ([`State::shows_removal`](wf_core::state::State::shows_removal)).
+    #[error("{peer} says that this device was removed from the workforce")]
+    Removed {
+        peer: String,
+        removal: Box<Signed<DeviceRemoved>>,
+    },
     #[error("the key of the device is not valid, so it cannot be dialed")]
     InvalidDevice(#[source] KeyError),
     #[error("sync with {peer} failed")]
@@ -171,6 +180,18 @@ fn connect_error(peer: &str, source: impl Into<SourceError>) -> NetError {
     }
 }
 
+/// Why something over `connection` failed: `error`, unless `peer` closed it to say that this device
+/// was removed.
+fn failed_over(connection: &Connection, peer: &str, error: NetError) -> NetError {
+    match Refusal::received(connection) {
+        Some(Refusal::Removed(removal)) => NetError::Removed {
+            peer: peer.to_string(),
+            removal: Box::new(removal),
+        },
+        Some(Refusal::NotAMember) | None => error,
+    }
+}
+
 /// Whether the peer ended the handshake because it does not speak the protocol it was dialed for.
 fn speaks_another_version(error: &ConnectError) -> bool {
     let (ConnectError::Connecting {
@@ -242,14 +263,37 @@ impl<L: SyncLog + Clone> Registry<L> {
             .collect()
     }
 
-    /// Whether the device is bound in any workforce served here. A log that cannot be read
-    /// is an error, not a no, unless another log has the device.
+    /// Whether a workforce served here answers the device.
     pub(crate) async fn is_member(&self, device: DeviceKey) -> Result<bool, LogError> {
+        self.any(device, |standing| match standing {
+            Standing::Bound => true,
+            Standing::Removed(_) | Standing::Unknown => false,
+        })
+        .await
+    }
+
+    /// Whether the device is or was bound in any workforce served here. One that was removed may
+    /// still name the workforce it asks for, to be told so.
+    async fn has_heard_of(&self, device: DeviceKey) -> Result<bool, LogError> {
+        self.any(device, |standing| match standing {
+            Standing::Bound | Standing::Removed(_) => true,
+            Standing::Unknown => false,
+        })
+        .await
+    }
+
+    /// Whether the standing of the device in any workforce served here `matches`. A log that
+    /// cannot be read is an error, not a no, unless another log says yes.
+    async fn any(
+        &self,
+        device: DeviceKey,
+        matches: impl Fn(&Standing) -> bool,
+    ) -> Result<bool, LogError> {
         let mut unreadable = None;
         for log in self.logs() {
-            match log.is_bound(device).await {
-                Ok(true) => return Ok(true),
-                Ok(false) => {}
+            match log.standing_of(device).await {
+                Ok(standing) if matches(&standing) => return Ok(true),
+                Ok(_) => {}
                 Err(error) => unreadable = Some(error),
             }
         }
@@ -268,10 +312,10 @@ impl<L> std::fmt::Debug for SyncHandler<L> {
 impl<L: SyncLog + Clone + 'static> ProtocolHandler for SyncHandler<L> {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = device_key(connection.remote_id());
-        match self.0.is_member(remote).await {
+        match self.0.has_heard_of(remote).await {
             Ok(true) => {}
             Ok(false) => {
-                connection.close(FORBIDDEN.into(), b"not a member");
+                Refusal::NotAMember.close(&connection);
                 return Ok(());
             }
             Err(error) => return Err(close_unreadable(&connection, error)),
@@ -287,10 +331,10 @@ impl<L: SyncLog + Clone + 'static> ProtocolHandler for SyncHandler<L> {
             connection.close(NOT_SERVED.into(), b"workforce not served");
             return Ok(());
         };
-        match log.is_bound(remote).await {
-            Ok(true) => {}
-            Ok(false) => {
-                connection.close(FORBIDDEN.into(), b"not a member");
+        match admit(&log, remote).await {
+            Ok(Ok(())) => {}
+            Ok(Err(refusal)) => {
+                refusal.close(&connection);
                 return Ok(());
             }
             Err(error) => return Err(close_unreadable(&connection, error)),
@@ -329,10 +373,10 @@ impl<L> std::fmt::Debug for QueryHandler<L> {
 impl<L: SyncLog + Clone + 'static> ProtocolHandler for QueryHandler<L> {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = device_key(connection.remote_id());
-        match self.registry.is_member(remote).await {
+        match self.registry.has_heard_of(remote).await {
             Ok(true) => {}
             Ok(false) => {
-                connection.close(FORBIDDEN.into(), b"not a member");
+                Refusal::NotAMember.close(&connection);
                 return Ok(());
             }
             Err(error) => return Err(close_unreadable(&connection, error)),
@@ -350,18 +394,22 @@ impl<L: SyncLog + Clone + 'static> ProtocolHandler for QueryHandler<L> {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        let (Some(log), Some(source)) = (self.registry.get(&workforce), source) else {
+        let Some(log) = self.registry.get(&workforce) else {
             connection.close(NOT_SERVED.into(), b"workforce not served");
             return Ok(());
         };
-        match log.is_bound(remote).await {
-            Ok(true) => {}
-            Ok(false) => {
-                connection.close(FORBIDDEN.into(), b"not a member");
+        match admit(&log, remote).await {
+            Ok(Ok(())) => {}
+            Ok(Err(refusal)) => {
+                refusal.close(&connection);
                 return Ok(());
             }
             Err(error) => return Err(close_unreadable(&connection, error)),
         }
+        let Some(source) = source else {
+            connection.close(NOT_SERVED.into(), b"workforce not served");
+            return Ok(());
+        };
         match query::respond(tokio::io::join(&mut recv, &mut send), request, &*source).await {
             Ok(()) => {
                 let _ = send.finish();
@@ -441,10 +489,10 @@ impl<L> std::fmt::Debug for GitHandler<L> {
 impl<L: SyncLog + Clone + 'static> ProtocolHandler for GitHandler<L> {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = device_key(connection.remote_id());
-        match self.registry.is_member(remote).await {
+        match self.registry.has_heard_of(remote).await {
             Ok(true) => {}
             Ok(false) => {
-                connection.close(FORBIDDEN.into(), b"not a member");
+                Refusal::NotAMember.close(&connection);
                 return Ok(());
             }
             Err(error) => return Err(close_unreadable(&connection, error)),
@@ -461,18 +509,22 @@ impl<L: SyncLog + Clone + 'static> ProtocolHandler for GitHandler<L> {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        let (Some(log), Some(source)) = (self.registry.get(&request.workforce), source) else {
+        let Some(log) = self.registry.get(&request.workforce) else {
             connection.close(NOT_SERVED.into(), b"workforce not served");
             return Ok(());
         };
-        match log.is_bound(remote).await {
-            Ok(true) => {}
-            Ok(false) => {
-                connection.close(FORBIDDEN.into(), b"not a member");
+        match admit(&log, remote).await {
+            Ok(Ok(())) => {}
+            Ok(Err(refusal)) => {
+                refusal.close(&connection);
                 return Ok(());
             }
             Err(error) => return Err(close_unreadable(&connection, error)),
         }
+        let Some(source) = source else {
+            connection.close(NOT_SERVED.into(), b"workforce not served");
+            return Ok(());
+        };
         let Some(_serving) = Serving::start(&self.serving, remote) else {
             connection.close(BUSY.into(), b"too many fetches at once");
             return Ok(());
@@ -498,7 +550,7 @@ impl<L: SyncLog + Clone + 'static> ProtocolHandler for GitHandler<L> {
     }
 }
 
-/// Lets a protocol handler through only for devices that are bound in a workforce served here.
+/// Lets a protocol handler through only for devices that a workforce served here answers.
 struct MembersOnly<H, L> {
     inner: H,
     registry: Registry<L>,
@@ -519,7 +571,7 @@ impl<H: ProtocolHandler, L: SyncLog + Clone + 'static> ProtocolHandler for Membe
         {
             Ok(true) => {}
             Ok(false) => {
-                connection.close(FORBIDDEN.into(), b"not a member");
+                Refusal::NotAMember.close(&connection);
                 return Ok(());
             }
             Err(error) => return Err(close_unreadable(&connection, error)),
@@ -713,7 +765,7 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
         let (send, recv) = connection
             .open_bi()
             .await
-            .map_err(|error| connect_error(name, error))?;
+            .map_err(|error| failed_over(&connection, name, connect_error(name, error)))?;
         Ok((connection, send, recv))
     }
 
@@ -738,9 +790,13 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
             IDLE_TIMEOUT,
         )
         .await;
+        let result = result.map_err(|source| {
+            let peer = name.clone();
+            failed_over(&connection, &name, NetError::Git { peer, source })
+        });
         let _ = send.finish();
         connection.close(DONE.into(), b"done");
-        result.map_err(|source| NetError::Git { peer: name, source })
+        result
     }
 
     /// Asks a device for the diff of an item, which it answers from its agent repository.
@@ -810,9 +866,9 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
         let (connection, mut send, mut recv) = self.dial(peer, &name, QUERY_ALPN).await?;
         let answer = query::initiate(tokio::io::join(&mut recv, &mut send), request)
             .await
-            .map_err(|source| NetError::Query {
-                peer: name.clone(),
-                source,
+            .map_err(|source| {
+                let peer = name.clone();
+                failed_over(&connection, &name, NetError::Query { peer, source })
             })?;
         let _ = send.finish();
         connection.close(DONE.into(), b"done");
@@ -836,9 +892,9 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
         log.hear(device);
         let report = initiate(tokio::io::join(&mut recv, &mut send), workforce, &log)
             .await
-            .map_err(|source| NetError::Sync {
-                peer: name.clone(),
-                source,
+            .map_err(|source| {
+                let peer = name.clone();
+                failed_over(&connection, &name, NetError::Sync { peer, source })
             })?;
         let route = Route::of(&connection);
         let _ = send.finish();

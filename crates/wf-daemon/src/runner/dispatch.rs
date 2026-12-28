@@ -136,6 +136,7 @@ async fn dispatch_loop(
 ) {
     let mut heads = loaded.storage.watch_heads();
     let mut arrived = loaded.commits.arrived.subscribe();
+    let mut removal_shown = loaded.removal_notice.watch();
     let mut failed = FailedStarts::new();
     let mut checked = CheckedReviews::new();
     let mut waits = Waits::default();
@@ -152,21 +153,27 @@ async fn dispatch_loop(
             return;
         };
         strong.faults.check_space(strong.launch.data_dir.root());
-        // Before anything starts on what a sync just brought.
-        strong.end_lost_claims(workforce, loaded).await;
-        strong
-            .stop_sessions_ended_elsewhere(workforce, loaded)
+        let next = if strong.is_removed(loaded).await {
+            strong.stop_as_removed(workforce, loaded).await;
+            None
+        } else {
+            // Before anything starts on what a sync just brought.
+            strong.end_lost_claims(workforce, loaded).await;
+            strong
+                .stop_sessions_ended_elsewhere(workforce, loaded)
+                .await;
+            let next = dispatch_once(
+                &strong,
+                workforce,
+                loaded,
+                &mut failed,
+                &mut checked,
+                &mut waits,
+            )
             .await;
-        let next = dispatch_once(
-            &strong,
-            workforce,
-            loaded,
-            &mut failed,
-            &mut checked,
-            &mut waits,
-        )
-        .await;
-        notifier.announce(&strong, workforce, loaded).await;
+            notifier.announce(&strong, workforce, loaded).await;
+            next
+        };
         let tick = next.map_or(DISPATCH_TICK, |at| {
             at.saturating_duration_since(Instant::now())
                 .min(DISPATCH_TICK)
@@ -182,6 +189,9 @@ async fn dispatch_loop(
             }
             _ = arrived.changed() => {
                 tracing::debug!("dispatching: commits arrived");
+            }
+            _ = removal_shown.changed() => {
+                tracing::debug!("dispatching: another device says this one was removed");
             }
             _ = backdated.changed() => {
                 tracing::debug!("dispatching: the presence was backdated");
