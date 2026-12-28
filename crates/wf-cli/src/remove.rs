@@ -87,7 +87,7 @@ fn unreached(
 }
 
 /// What to do when `device`, called `name`, held a copy of the principal key of its member: only
-/// the removal of the member leaves the key behind, and for the founder's only a fork.
+/// another key for the member leaves that one behind, and for the founder's only a fork.
 fn key_warning(
     state: &State,
     own: DeviceKey,
@@ -107,11 +107,14 @@ fn key_warning(
             "your principal key".to_string(),
             "fork the workforce with a new one: `wf fork --new-principal`".to_string(),
         ),
-        (true, Role::Owner | Role::Member) => (
+        (true, role @ (Role::Owner | Role::Member)) => (
             "your principal key".to_string(),
             format!(
-                "ask an owner to remove you with that key, `wf members remove @{handle}`, and to \
-                 invite you as a new member"
+                "ask {} to replace that key: `wf invite member @{handle} --replace`",
+                match role {
+                    Role::Owner => "the founder",
+                    Role::Founder | Role::Member => "an owner",
+                }
             ),
         ),
         (false, Role::Founder) => (
@@ -120,7 +123,7 @@ fn key_warning(
         ),
         (false, Role::Owner | Role::Member) => (
             format!("the principal key of @{handle}"),
-            format!("remove them with that key: `wf members remove @{handle}`"),
+            format!("replace that key: `wf invite member @{handle} --replace`"),
         ),
     };
     Ok(format!(

@@ -811,8 +811,9 @@ pub enum DeviceCommand {
     /// Syncs first, so that as much as possible of what the machine wrote counts, and asks at a
     /// terminal. Its sessions end, other machines can take its tasks, and no device that knows of
     /// the removal answers it. Needs your principal key. If the machine held a copy of a principal
-    /// key, that key can add machines again: remove the member too, or for the founder's key fork
-    /// the workforce.
+    /// key, that key can add machines again: replace it with `wf invite member <handle> --replace`,
+    /// or for the founder's key fork the workforce. A removed machine joins again only with a new
+    /// invite.
     Remove(DeviceRemoveArgs),
     /// Print a git allowed-signers file of the workforce's devices.
     ///
