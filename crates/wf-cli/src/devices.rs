@@ -4,13 +4,15 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use anyhow::{Context, bail};
+use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::claims::Presence;
 use wf_core::event::{DeviceProfile, EventBody};
-use wf_core::identity::{DeviceKey, Role};
+use wf_core::identity::{Actor, DeviceKey, PrincipalKey, Role};
 use wf_core::name::AgentName;
 use wf_core::remedy::Remedy;
-use wf_core::state::State;
+use wf_core::removal::Removal;
+use wf_core::state::{Member, State};
 
 use crate::cli::{DeviceCommand, DeviceEditArgs};
 use crate::commands::emit;
@@ -18,7 +20,7 @@ use crate::interactive::Mode;
 use crate::network::parse_agents;
 use crate::render;
 use crate::report::advised;
-use crate::view::DevicePresence;
+use crate::view::{DevicePresence, timestamp_ms};
 use crate::workspace::Workspace;
 
 #[derive(Serialize)]
@@ -90,42 +92,63 @@ pub fn device_views(
 pub struct MemberView {
     pub handle: String,
     pub principal: String,
+    /// The role they have, or had until they were removed.
     pub role: Role,
     pub devices: Vec<String>,
     pub flags: Vec<String>,
+    /// Who removed them and when; null for a member.
+    pub removed: Option<MemberRemovalView>,
 }
 
+/// `removed by @ada`, and when.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MemberRemovalView {
+    pub by: String,
+    pub at: Timestamp,
+}
+
+impl MemberRemovalView {
+    pub fn of(state: &State, removal: &Removal) -> Self {
+        Self {
+            by: state.actor_label(&Actor::Principal(removal.by())),
+            at: timestamp_ms(removal.stamp.hlc.wall_ms()),
+        }
+    }
+}
+
+/// The members, and after them those who were removed.
 pub fn member_views(state: &State) -> Vec<MemberView> {
-    state
+    let view = |principal: &PrincipalKey, member: &Member, removal: Option<&Removal>| MemberView {
+        handle: format!("@{}", member.handle),
+        principal: principal.to_string(),
+        role: member.role,
+        // A member invite that leaked and was redeemed twice, by principals who could not
+        // see each other.
+        flags: if removal.is_none() && state.shares_handle(principal) {
+            vec![format!(
+                "another member is @{} too: remove one with `wf members remove {}`",
+                member.handle,
+                principal.fmt_short()
+            )]
+        } else {
+            Vec::new()
+        },
+        // Those of a member who was removed went with them.
+        devices: state
+            .devices()
+            .filter(|info| info.principal == *principal)
+            .filter(|info| removal.is_some() || info.removed.is_none())
+            .map(|info| state.device_name(info.device))
+            .collect(),
+        removed: removal.map(|removal| MemberRemovalView::of(state, removal)),
+    };
+    let members = state
         .members()
-        .map(|(principal, member)| MemberView {
-            handle: format!("@{}", member.handle),
-            principal: principal.to_string(),
-            role: member.role,
-            // A member invite that leaked and was redeemed twice, by principals who could not
-            // see each other.
-            flags: if state.shares_handle(principal) {
-                vec![format!(
-                    "another member is @{} too: leave one out with `wf fork --exclude {}`",
-                    member.handle,
-                    principal.fmt_short()
-                )]
-            } else {
-                Vec::new()
-            },
-            devices: member
-                .devices
-                .iter()
-                .map(|device| {
-                    state
-                        .devices()
-                        .find(|info| info.device == *device)
-                        .and_then(|info| info.profile)
-                        .map_or_else(|| device.fmt_short(), |profile| profile.name.clone())
-                })
-                .collect(),
-        })
-        .collect()
+        .map(|(principal, member)| view(principal, member, None));
+    let former = state
+        .former_members()
+        .map(|(principal, member, removal)| view(principal, member, Some(removal)));
+    members.chain(former).collect()
 }
 
 pub fn members(json: bool, workspace: &Workspace) -> anyhow::Result<()> {
@@ -151,7 +174,7 @@ pub fn device(
             emit(json, &views, |views| render::devices(views))
         }
         DeviceCommand::Edit(args) => edit(json, &mut workspace, args),
-        DeviceCommand::Remove(args) => crate::remove_device::remove(json, mode, workspace, &args),
+        DeviceCommand::Remove(args) => crate::remove::remove_device(json, mode, workspace, &args),
         DeviceCommand::AllowedSigners => {
             let lines = allowed_signers(workspace.state())?;
             emit(json, &lines, |lines| {
@@ -199,9 +222,9 @@ fn allowed_signers(state: &State) -> anyhow::Result<Vec<String>> {
     state
         .devices()
         .map(|info| {
-            let handle = state
-                .member(&info.principal)
-                .map_or_else(|| "unknown".to_string(), |member| member.handle.to_string());
+            // Also of a member who was removed: they signed the merges they made.
+            let label = state.principal_label(&info.principal);
+            let handle = label.strip_prefix('@').unwrap_or(&label);
             let name: String = info
                 .profile
                 .map_or_else(|| info.device.fmt_short(), |profile| profile.name.clone())

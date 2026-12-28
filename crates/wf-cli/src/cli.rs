@@ -294,8 +294,11 @@ pub enum Command {
     /// List and describe the machines bound to the workforce.
     #[command(subcommand)]
     Device(DeviceCommand),
-    /// List the members of the workforce, with their roles and machines.
-    Members,
+    /// List the members, with their roles and machines, or remove one.
+    Members {
+        #[command(subcommand)]
+        command: Option<MembersCommand>,
+    },
     /// Fork the workforce, without the devices or members that were lost.
     ///
     /// Starts a new workforce from this one.
@@ -744,6 +747,28 @@ pub enum OwnerCommand {
     },
 }
 
+#[derive(Subcommand)]
+pub enum MembersCommand {
+    /// Remove a member with all their machines. For owners.
+    ///
+    /// Syncs first, so that as much as possible of what they wrote counts, and asks at a terminal.
+    /// The sessions of their agents end, blockers that wait on them wait on the owners, and no
+    /// device that knows of the removal answers their machines. Their tasks and comments stay, under
+    /// their handle. Only the founder removes an owner, and nobody the founder. Needs your principal
+    /// key. It cannot be undone. Take their access to the origin and to shared logins away yourself.
+    Remove(MemberRemoveArgs),
+}
+
+#[derive(Args)]
+pub struct MemberRemoveArgs {
+    /// The member, such as `@bob`, or the start of their key, as `wf members` shows them.
+    pub member: String,
+    /// Use this relay server instead of the default ones. The daemon has its own network, so
+    /// this only matters while it is stopped.
+    #[arg(long, value_name = "URL")]
+    pub relay: Option<String>,
+}
+
 #[derive(Args)]
 pub struct InviteDeviceArgs {
     /// How long the code works, such as `24h` or `30m`.
@@ -771,7 +796,8 @@ pub enum DeviceCommand {
     /// Syncs first, so that as much as possible of what the machine wrote counts, and asks at a
     /// terminal. Its sessions end, other machines can take its tasks, and no device that knows of
     /// the removal answers it. Needs your principal key. If the machine held a copy of a principal
-    /// key, that key can add machines again: fork the workforce too.
+    /// key, that key can add machines again: remove the member too, or for the founder's key fork
+    /// the workforce.
     Remove(DeviceRemoveArgs),
     /// Print a git allowed-signers file of the workforce's devices.
     ///
