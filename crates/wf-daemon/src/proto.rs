@@ -29,7 +29,7 @@ use crate::caller::{Caller, Token};
 use crate::failure::Failure;
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 69;
+pub const PROTOCOL_VERSION: u32 = 70;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -350,7 +350,7 @@ mod tests {
     use wf_core::id::EventId;
     use wf_core::identity::DeviceSigner;
     use wf_core::session::CommitId;
-    use wf_core::testing::{golden_forking_state, golden_state};
+    use wf_core::testing::{golden_forking_state, golden_replaced_state, golden_state};
 
     use super::*;
     use crate::caches::CacheUsage;
@@ -474,7 +474,12 @@ mod tests {
             },
             TranscriptCopy::NotHere { device },
         ];
-        let state = encoding::encode(&(golden_state(), golden_forking_state())).unwrap();
+        let state = encoding::encode(&(
+            golden_state(),
+            golden_forking_state(),
+            golden_replaced_state(),
+        ))
+        .unwrap();
         let replies: Vec<(&str, Vec<u8>)> = vec![
             (
                 "State",
@@ -894,12 +899,12 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 69;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 70;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
-            17083,
-            "ivzlo6q2nlrkrr5bd6jfuzxkwxhgfmdkkm7t3qhbwsrsxffqjiga",
+            20905,
+            "cspykrqx4tqqondc2xlepkv4tujchbnswnorkwxxw6dbqfmv4cbq",
         ),
         (
             "Permissions",

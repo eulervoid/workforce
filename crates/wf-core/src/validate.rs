@@ -93,8 +93,6 @@ pub enum Invalid {
     UnknownAgent,
     #[error("{0} is not a member")]
     NotAMember(PrincipalKey),
-    #[error("a device is bound by the first event of its own feed")]
-    BindingNotFirst,
     #[error("the invite is not among the parents of the binding")]
     InviteNotInParents,
     #[error("{0} is not an invite")]
@@ -105,6 +103,8 @@ pub enum Invalid {
         "{0} is an invite of another kind: a device invite is redeemed by `DeviceBound`, a member invite by `MemberJoined`"
     )]
     InviteOfAnotherKind(EventId),
+    #[error("an invite replaces the key {0}, which no event before it removed")]
+    ReplacesKeyInUse(PrincipalKey),
     #[error("the new member accepted another invite or for another device")]
     AcceptedForAnotherJoin,
     #[error("{0} is a member already")]
@@ -367,9 +367,11 @@ pub enum PolicyViolation {
     HandleTaken(Handle),
     #[error(
         "@{0} was a member who was removed, and what they wrote is still under that handle; \
-         invite the new member with another one"
+         invite a new member with another one, or with `--replace` if it is them again"
     )]
     HandleOfFormerMember(Handle),
+    #[error("the key of {0} is in use; it is replaced once they are removed")]
+    ReplacesKeyInUse(String),
     #[error("a device cannot remove itself; remove it from another one")]
     RemovesItself,
     #[error("there is no device {}", .0.fmt_short())]
@@ -491,6 +493,7 @@ impl PolicyViolation {
             | Self::RemovesThemselves
             | Self::RemovesOwner(_)
             | Self::HandleOfFormerMember(_)
+            | Self::ReplacesKeyInUse(_)
             | Self::OwnersOnly(_)
             | Self::FounderOnly
             | Self::ChangesRoleOfFounder
@@ -829,11 +832,7 @@ impl State {
     fn check_may_wait_for_history(&self, event: &Event) -> Result<(), Invalid> {
         let content = &event.content;
         if content.body.redeemed_invite().is_some() {
-            return if content.seq == 1 {
-                Ok(())
-            } else {
-                Err(Invalid::BindingNotFirst)
-            };
+            return Ok(());
         }
         let workforce = self.workforce.as_ref().expect("checked by the caller");
         let principal = workforce
@@ -895,7 +894,7 @@ impl State {
                 return Err(Invalid::UnknownAgent);
             }
             match workforce.admitted_session(session) {
-                Some(folded) if folded.agent() == agent && folded.device() == content.author => {}
+                Some(folded) if folded.is_of(agent) && folded.device() == content.author => {}
                 Some(_) => return Err(Invalid::SessionMismatch(*session)),
                 None => return Err(Invalid::UnknownSession(*session)),
             }
@@ -903,9 +902,9 @@ impl State {
         Ok(())
     }
 
-    /// A `DeviceBound` is the author's first event, follows the device invite it redeems and
-    /// proves with the invite key that this very device is meant. The author is not bound yet, so
-    /// the usual author check does not apply.
+    /// A `DeviceBound` follows the device invite it redeems and
+    /// proves with the invite key that this very device is meant. The author is not bound yet, or
+    /// was bound otherwise, so the usual author check does not apply.
     fn check_binding(&self, event: &Event) -> Result<(), Invalid> {
         let content = &event.content;
         let EventBody::DeviceBound(bound) = &content.body else {
@@ -914,7 +913,9 @@ impl State {
         let invite = self.check_redeems(event, bound.invite, &bound.proof)?;
         match invite.kind {
             InviteKind::Device => {}
-            InviteKind::Member { .. } => return Err(Invalid::InviteOfAnotherKind(bound.invite)),
+            InviteKind::Member { .. } | InviteKind::Replacement { .. } => {
+                return Err(Invalid::InviteOfAnotherKind(bound.invite));
+            }
         }
         if content.actor != Actor::Principal(invite.principal) {
             return Err(Invalid::ActorMismatch);
@@ -935,7 +936,7 @@ impl State {
         let workforce = self.workforce.as_ref().expect("checked by the caller");
         let invite = self.check_redeems(event, joined.invite, &joined.proof)?;
         match invite.kind {
-            InviteKind::Member { .. } => {}
+            InviteKind::Member { .. } | InviteKind::Replacement { .. } => {}
             InviteKind::Device => return Err(Invalid::InviteOfAnotherKind(joined.invite)),
         }
         let accepted = &joined.accepted;
@@ -958,8 +959,8 @@ impl State {
         Ok(())
     }
 
-    /// What a `DeviceBound` and a `MemberJoined` share: the author's first event, after the invite
-    /// it redeems, with a proof by the invite key that this very device is meant.
+    /// What a `DeviceBound` and a `MemberJoined` share: they follow the invite they redeem, with a
+    /// proof by the invite key that this very device is meant.
     fn check_redeems(
         &self,
         event: &Event,
@@ -968,9 +969,6 @@ impl State {
     ) -> Result<&Invite, Invalid> {
         let content = &event.content;
         let workforce = self.workforce.as_ref().expect("checked by the caller");
-        if content.seq != 1 {
-            return Err(Invalid::BindingNotFirst);
-        }
         if !content.deps.contains(&invite) {
             return Err(Invalid::InviteNotInParents);
         }
@@ -989,7 +987,7 @@ impl State {
     /// what else has arrived.
     fn is_member_before(&self, event: &Event, principal: PrincipalKey) -> bool {
         let workforce = self.workforce.as_ref().expect("checked by the caller");
-        let principal = workforce.canonical(&principal);
+        let principal = workforce.key_here(&principal);
         let seeded = (workforce.members.get(&principal))
             .is_some_and(|member| member.joined == Joined::Genesis);
         seeded
@@ -1056,9 +1054,19 @@ impl State {
             EventBody::InviteCreated(signed) => {
                 let role = match signed.statement.kind {
                     InviteKind::Device => Role::Member,
-                    InviteKind::Member { .. } => Role::Owner,
+                    InviteKind::Member { .. } | InviteKind::Replacement { .. } => Role::Owner,
                 };
-                self.check_signed_by_actor(signed, event, trust, role)
+                self.check_signed_by_actor(signed, event, trust, role)?;
+                match signed.statement.kind {
+                    InviteKind::Replacement { principal }
+                        if !self.was_removed_before(event, principal) =>
+                    {
+                        Err(Invalid::ReplacesKeyInUse(principal))
+                    }
+                    InviteKind::Device
+                    | InviteKind::Member { .. }
+                    | InviteKind::Replacement { .. } => Ok(()),
+                }
             }
             EventBody::ForkAnnounced(signed) => {
                 self.check_signed_by_actor(signed, event, trust, Role::Owner)
@@ -1074,7 +1082,7 @@ impl State {
                     return Err(Invalid::ChangesRoleOfFounder);
                 }
                 // By their own key here, not by one of the workforce this was forked from.
-                if workforce.canonical(&principal) != principal
+                if workforce.key_here(&principal) != principal
                     || !self.is_member_before(event, principal)
                 {
                     return Err(Invalid::NotAMember(principal));
@@ -1119,7 +1127,7 @@ impl State {
                 }
                 // By their own key here. The removal of an owner by another is admitted and void,
                 // as that of a device of theirs.
-                if workforce.canonical(&principal) != principal
+                if workforce.key_here(&principal) != principal
                     || !self.is_member_before(event, principal)
                 {
                     return Err(Invalid::NotAMember(principal));
@@ -1157,7 +1165,7 @@ impl State {
             }
             EventBody::SessionStarted(started) => {
                 let agent = AgentId {
-                    principal: workforce.canonical(&event.content.actor.principal()),
+                    principal: workforce.key_here(&event.content.actor.principal()),
                     name: started.agent.clone(),
                 };
                 if !workforce.admits_agent(&agent) {
@@ -1173,8 +1181,7 @@ impl State {
                 // A takeover after the lease of the session's device ran out (section 9).
                 let takes_over = matches!(event.content.actor, Actor::Daemon(_))
                     && ended.reason == EndReason::LeaseExpired
-                    && session.agent().principal
-                        == workforce.canonical(&event.content.actor.principal());
+                    && session.started_as == workforce.key_here(&event.content.actor.principal());
                 if ended.reason == EndReason::DeviceRemoved {
                     Err(Invalid::EndedByNoRemoval(ended.session))
                 } else if elsewhere && !takes_over {
@@ -1191,7 +1198,9 @@ impl State {
                 let folded = workforce
                     .admitted_session(session)
                     .ok_or(Invalid::UnknownSession(*session))?;
-                if folded.agent().principal == workforce.canonical(&event.content.actor.principal())
+                // A device that joined again as another principal still counts its own.
+                if folded.started_as == event.content.actor.principal()
+                    || folded.device() == event.content.author
                 {
                     Ok(())
                 } else {
@@ -1330,13 +1339,20 @@ impl State {
                 if principals.is_empty() {
                     return Err(Invalid::UnknownDevice(device));
                 }
-                if principals.contains(&workforce.canonical(&event.content.actor.principal())) {
+                if principals.contains(&workforce.key_here(&event.content.actor.principal())) {
                     Ok(())
                 } else {
                     Err(Invalid::HoldOnAnotherPrincipalsDevice(device))
                 }
             }
         }
+    }
+
+    /// Whether `event` follows a removal of `principal` as a member, void or not.
+    fn was_removed_before(&self, event: &Event, principal: PrincipalKey) -> bool {
+        self.index
+            .removals_of_member(principal)
+            .any(|removal| self.in_causal_past(event, removal))
     }
 
     /// Whether `principal` is the founder, or was made an owner by an event that `event` follows.
@@ -1516,7 +1532,11 @@ impl State {
         let Some(workforce) = &self.workforce else {
             return Ok(());
         };
-        if let Some(removal) = self.removal_of(author) {
+        let joins_again =
+            || (body.redeemed_invite()).is_some_and(|invite| self.lets_in(invite, author));
+        if let Some(removal) = self.removal_of(author)
+            && !joins_again()
+        {
             return Err(PolicyViolation::AuthorRemoved {
                 by: self.principal_label(&removal.by()),
             });
@@ -1723,20 +1743,32 @@ impl State {
         let (EventBody::InviteCreated(signed), Some(workforce)) = (body, &self.workforce) else {
             return Ok(());
         };
-        let InviteKind::Member { handle } = &signed.statement.kind else {
-            return Ok(());
+        let (handle, replaced) = match &signed.statement.kind {
+            InviteKind::Device => return Ok(()),
+            InviteKind::Member { handle } => (handle, None),
+            InviteKind::Replacement { principal } => {
+                let member = (workforce.members.get(principal))
+                    .ok_or(PolicyViolation::NotAMember(*principal))?;
+                (&member.handle, Some(*principal))
+            }
         };
+        if let Some(principal) = replaced
+            && self.removal_of_member(principal).is_none()
+        {
+            return Err(PolicyViolation::ReplacesKeyInUse(
+                self.principal_label(&principal),
+            ));
+        }
         let of_a_member = self.members().any(|(_, member)| member.handle == *handle);
         // What they wrote and the old mentions of them would read as those of the new member.
         let of_a_former_member =
             (self.former_members()).any(|(_, member, _)| member.handle == *handle);
-        let of_an_open_invite = workforce.invites.values().any(|invite| {
-            self.is_open(invite, now_ms)
-                && matches!(&invite.kind, InviteKind::Member { handle: other } if other == handle)
+        let of_an_open_invite = (workforce.invites.iter()).any(|(id, invite)| {
+            self.is_open(invite, now_ms) && workforce.handle_by(id) == Some(handle)
         });
         if of_a_member || of_an_open_invite {
             Err(PolicyViolation::HandleTaken(handle.clone()))
-        } else if of_a_former_member {
+        } else if of_a_former_member && replaced.is_none() {
             Err(PolicyViolation::HandleOfFormerMember(handle.clone()))
         } else {
             Ok(())

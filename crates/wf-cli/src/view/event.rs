@@ -153,6 +153,7 @@ pub fn describe(body: &EventBody) -> String {
         EventBody::InviteCreated(signed) => match &signed.statement.kind {
             InviteKind::Device => "device invite".to_string(),
             InviteKind::Member { handle } => format!("member invite for @{handle}"),
+            InviteKind::Replacement { .. } => "invite that replaces a member's key".to_string(),
         },
         EventBody::DeviceBound(_) => "device bound".to_string(),
         EventBody::MemberJoined(_) => "member joined".to_string(),

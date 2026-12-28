@@ -303,6 +303,7 @@ wf device list                   # name, principal, hardware, sessions, last see
 wf device edit --name desktop    # what this machine says about itself
 wf members                       # members with their keys, roles and machines, and flags
 wf members remove @bob           # owners: a member leaves, with all their machines
+wf invite member @bob --replace  # owners: a new principal key for a member whose key was lost or stolen
 wf owner add @bob                # the founder: make a member an owner
 wf owner remove @bob             # the founder: take that back
 wf rename "acme labs"            # owners: give the workforce another name
@@ -372,6 +373,7 @@ supports that.
 | copies of the transcripts of sessions on other machines, yours and other members', a cache you can delete | `~/.local/share/workforce/<workforce id>/transcript-copies/` |
 | your principal key, one per workforce | `~/.local/share/workforce/<workforce id>/principal.key` |
 | this machine's device key | `~/.local/share/workforce/keys/device.key` |
+| a principal key this machine had before it [joined again](#replacing-a-members-key) as somebody else or with a new key | `~/.local/share/workforce/keys/<workforce id>.<short key>.key` |
 | the settings, state and sessions of a harness agents run in the sandbox | `~/.local/share/workforce/harness/<harness>/` |
 | the machine config | `~/.config/workforce/config.toml` |
 | the workforce id, so `wf` finds the workforce | `.workforce.toml` in the repository |
@@ -402,8 +404,10 @@ goes on; in a script or with `--json` it does not ask. Then:
 * **It stops its agents** as soon as it tries to sync and is refused; `wf status` there says who removed it. Everything it already
   has on its disk stays there: the code, the transcripts and the log. No command can take that back.
 
-A removal cannot be undone, and the machine cannot join again with the key it has. A machine set up
-afresh can, also under the old name.
+A removal cannot be undone, but the machine can join again, as [a new one does](#adding-a-machine): run
+`wf invite device` after the removal and `wf join` there. An invite from before the removal does not let it
+in, and what was void stays void. If `wf join` says that the machine has already joined, it has not heard
+of its removal yet: run `wf sync` there first.
 
 **If the machine held your principal key, removing it is not enough**: whoever has the key can add
 machines again. `wf join` never puts your key on a machine, so that is the one where you ran `wf init`,
@@ -411,8 +415,8 @@ where you accepted a member invite, and any you copied the key to. What helps th
 key it was:
 
 * **The founder's**: [fork](#losing-the-founders-key-or-splitting-up-fork).
-* **Another member's**: an owner [removes that member](#removing-a-member) (the founder, if they are an owner), and
-  invites them again under another handle.
+* **Another member's**: an owner [replaces that key](#replacing-a-members-key) (the founder, if they are an
+  owner).
 
 ## Removing a member
 
@@ -442,8 +446,43 @@ terminal. Then, for all of Bob's machines at once:
 * replace the logins you shared with him, such as API keys and accounts of harnesses;
 * what his machines have already, the code, the transcripts and the log, stays there.
 
-A removal cannot be undone. To have Bob back, invite him as a new member, with another handle: `@bob` stays with what
-he wrote, so that nobody else is taken for him.
+The handle stays with what Bob wrote, so that nobody else is taken for him: no new member can be invited
+as `@bob`. To have Bob himself back, with his handle and agents, [replace his key](#replacing-a-members-key).
+
+## Replacing a member's key
+
+When a member lost their principal key, or somebody else may have it, an owner gives them a new one:
+
+```sh
+wf invite member @bob --replace  # removes the old key and prints a wfi2... code
+```
+
+This removes the old key at once, with all that [removing a member](#removing-a-member) does, so whoever has
+it can do nothing with it any more. The command syncs first and asks at a terminal. If Bob was removed before,
+it only prints the code. Give it to Bob over a channel you trust: whoever joins with it goes on as `@bob`.
+
+Bob runs this on one of his machines, or on a new one:
+
+```sh
+wf join wfi2... --name bobs-laptop
+```
+
+The machine makes a new principal key and says where it is. Bob keeps a copy. From then on:
+
+* **He is `@bob` as before**: tasks, drafts, comments, mentions, blockers and agents are his. Until he
+  joins, the blockers wait on the owners.
+* **His other machines join again** with `wf invite device` on the machine that has the new key, and `wf join`
+  on each of them. Do not let a machine back in that somebody else may have.
+* **If he was an owner, he is none now**: the founder runs `wf owner add @bob`.
+* **Agents and tasks deserve a look** if the key was stolen: what somebody else signed with it and you had synced before the
+  removal counts. `wf agent list` and `wf log` show it.
+
+`wf members` lists the new key, with the one it replaced and since when. Only the founder
+replaces the key of an owner, and for the founder's own it takes a
+[fork](#losing-the-founders-key-or-splitting-up-fork).
+
+If somebody else used the code first, remove them by their key (`wf members remove <key>`): if Bob has
+joined with the same code too, he goes on as `@bob`. Otherwise run `wf invite member <key> --replace` again.
 
 ## Losing the founder's key, or splitting up: fork
 

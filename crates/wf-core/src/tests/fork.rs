@@ -218,7 +218,7 @@ fn a_new_principal_keeps_the_handle_of_events_in_the_history() {
 
     assert_eq!(state.member(&old).unwrap().handle.as_str(), "ada");
     assert_eq!(state.member(&new).unwrap().handle.as_str(), "ada");
-    assert_eq!(state.workforce.as_ref().unwrap().canonical(&old), new);
+    assert_eq!(state.canonical(&old), new);
     assert_eq!(
         state.principal_of(&scenario.fixture.devices[0].key()),
         Some(new)
@@ -465,8 +465,7 @@ fn keys_that_are_not_bound_cannot_park_events_while_history_is_taken_in() {
     );
     assert_eq!(state.pending_events().count(), 0);
 
-    // A binding is a device's first event; later events of a device that is not bound wait for
-    // nothing.
+    // A binding waits wherever it is in its feed, as a device may join again.
     let proof = scenario
         .fixture
         .invite(&scenario.parent, 4_000, 99_000)
@@ -487,10 +486,8 @@ fn keys_that_are_not_bound_cannot_park_events_while_history_is_taken_in() {
             proof,
         }),
     );
-    assert_eq!(
-        state.receive(late_binding, Trust::Untrusted).unwrap_err(),
-        Invalid::BindingNotFirst
-    );
+    let received = state.receive(late_binding, Trust::Untrusted).unwrap();
+    assert_eq!(received.disposition, Disposition::Pending);
 }
 
 #[test]

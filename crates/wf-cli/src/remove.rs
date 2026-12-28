@@ -1,25 +1,28 @@
 //! `wf device remove`: a machine that was lost, sold or replaced leaves the workforce; and
-//! `wf members remove`: a member does, with all their machines.
+//! `wf members remove`: a member does, with all their machines; and `wf invite member --replace`: a
+//! member goes on with a new principal key.
 
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
-use wf_core::event::{DeviceRemoved, Event, EventBody, MemberRemoved};
+use wf_core::event::{DeviceRemoved, Event, EventBody, InviteKind, MemberRemoved};
 use wf_core::id::HashId;
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey, Role, Signed};
 use wf_core::policy::MergeMode;
-use wf_core::remedy::Remedy;
+use wf_core::remedy::{Advised, Remedy};
 use wf_core::state::{Member, State};
 use wf_core::supervision::WaitsOn;
 use wf_daemon::{PeerOutcome, PeerSync, RemovalNotice};
 
-use crate::cli::{DeviceRemoveArgs, MemberRemoveArgs};
+use crate::cli::{DeviceRemoveArgs, InviteMemberArgs, MemberRemoveArgs};
 use crate::commands::emit;
 use crate::devices::resolve_device;
 use crate::interactive::{Mode, confirm};
-use crate::network::{OnlineLog, REFUSED_AS_REMOVED, network_for};
+use crate::network::{
+    InviteView, NewInvite, OnlineLog, REFUSED_AS_REMOVED, network_for, render_invite,
+};
 use crate::report::advised;
 use crate::workspace::Workspace;
 
@@ -84,7 +87,7 @@ fn unreached(
 }
 
 /// What to do when `device`, called `name`, held a copy of the principal key of its member: only
-/// the removal of the member leaves the key behind, and for the founder's only a fork.
+/// another key for the member leaves that one behind, and for the founder's only a fork.
 fn key_warning(
     state: &State,
     own: DeviceKey,
@@ -104,11 +107,14 @@ fn key_warning(
             "your principal key".to_string(),
             "fork the workforce with a new one: `wf fork --new-principal`".to_string(),
         ),
-        (true, Role::Owner | Role::Member) => (
+        (true, role @ (Role::Owner | Role::Member)) => (
             "your principal key".to_string(),
             format!(
-                "ask an owner to remove you with that key, `wf members remove @{handle}`, and to \
-                 invite you as a new member"
+                "ask {} to replace that key: `wf invite member @{handle} --replace`",
+                match role {
+                    Role::Owner => "the founder",
+                    Role::Founder | Role::Member => "an owner",
+                }
             ),
         ),
         (false, Role::Founder) => (
@@ -117,7 +123,7 @@ fn key_warning(
         ),
         (false, Role::Owner | Role::Member) => (
             format!("the principal key of @{handle}"),
-            format!("remove them with that key: `wf members remove @{handle}`"),
+            format!("replace that key: `wf invite member @{handle} --replace`"),
         ),
     };
     Ok(format!(
@@ -150,8 +156,8 @@ impl Consequences {
 
     fn told(&self, name: &str, principal: &str) -> String {
         let mut out = format!(
-            "removing {name} of {principal}: no device answers it any more, and it cannot join \
-             again with its key\n"
+            "removing {name} of {principal}: no device answers it any more, and it joins \
+             again only with a new invite\n"
         );
         match self.ended_sessions {
             0 => {}
@@ -225,19 +231,14 @@ impl Removing {
     }
 
     /// Writes the removal and tells the devices that synced before, but for those `removed`, whose
-    /// machines `name` says. Returns the event, and the devices that could not be told.
+    /// machines `name` says. Returns the event, the devices that could not be told, and the log.
     fn write(
         mut self,
         json: bool,
         removed: &BTreeSet<DeviceKey>,
         name: &str,
-    ) -> anyhow::Result<(Event, Vec<UnreachedDevice>)> {
-        let reached = self
-            .results
-            .iter()
-            .filter(|result| !removed.contains(&result.device) && result.reached())
-            .map(|result| (result.device, result.label.clone()))
-            .collect();
+    ) -> anyhow::Result<(Event, Vec<UnreachedDevice>, OnlineLog)> {
+        let reached = self.reached(|device| !removed.contains(&device));
         let (event, told) = self.log.author(self.body, reached)?;
         let not_told = unreached(&self.state, &told, |device| !removed.contains(&device));
         if !json {
@@ -245,7 +246,15 @@ impl Removing {
                 eprintln!("{device} was not told, so it answers {name} until it syncs: {error}");
             }
         }
-        Ok((event, not_told))
+        Ok((event, not_told, self.log))
+    }
+
+    /// The devices that synced, of those that `matches`, with their labels.
+    fn reached(&self, matches: impl Fn(DeviceKey) -> bool) -> Vec<(DeviceKey, String)> {
+        (self.results.iter())
+            .filter(|result| matches(result.device) && result.reached())
+            .map(|result| (result.device, result.label.clone()))
+            .collect()
     }
 }
 
@@ -279,7 +288,7 @@ pub fn remove_device(
     if mode == Mode::Interactive && !confirm(&format!("Remove {name}?"))? {
         bail!("{name} was not removed");
     }
-    let (event, not_told) = removing.write(json, &[device].into(), &name)?;
+    let (event, not_told, _) = removing.write(json, &[device].into(), &name)?;
     consequences.unreached.extend(not_told);
     emit(
         json,
@@ -459,50 +468,183 @@ pub fn remove_member(
     workspace: Workspace,
     args: &MemberRemoveArgs,
 ) -> anyhow::Result<()> {
-    if workspace.session().is_some() {
-        return Err(advised(
-            "an agent session cannot remove a member",
-            Remedy::run("ask an owner to run it", "wf members remove"),
-        ));
-    }
     let principal = resolve_member(workspace.state(), &args.member)?;
-    // Whoever is no owner is told so also without a principal key at hand.
-    if !workspace.state().is_owner(&workspace.principal()) {
-        bail!("only an owner removes a member, and you are not one");
-    }
-    let body = EventBody::MemberRemoved(Signed::sign(
-        &workspace.principal_signer()?,
-        Some(workspace.workforce()),
-        MemberRemoved {
-            principal,
-            written_by: workspace.device_key(),
-        },
-    )?);
-    let removing = Removing::after_sync(json, workspace, args.relay.as_deref(), body, "their")?;
-    let state = &removing.state;
-    let member = state.principal_label(&principal);
-    let mut consequences = MemberConsequences::of(state, principal, &removing.results);
+    refuse_unless_owner(&workspace, "removes a member", "wf members remove")?;
+    let removing = RemovingMember::after_sync(json, workspace, args.relay.as_deref(), principal)?;
+    let member = removing.member.clone();
     if !json {
-        eprint!("{}", consequences.told(&member));
+        eprint!("{}", removing.consequences.told(&member));
     }
     if mode == Mode::Interactive && !confirm(&format!("Remove {member}?"))? {
         bail!("{member} was not removed");
     }
-    let theirs = state
-        .devices()
-        .filter(|info| info.principal == principal)
-        .map(|info| info.device)
-        .collect();
-    let (event, not_told) = removing.write(json, &theirs, "their machines")?;
-    consequences.unreached.extend(not_told);
-    emit(
-        json,
-        &RemovedMemberView {
+    let (view, _) = removing.write(json)?;
+    emit(json, &view, |view| {
+        format!("removed member {}\n", view.member)
+    })
+}
+
+/// Whoever may not do it is told so also without a principal key at hand.
+fn refuse_unless_owner(workspace: &Workspace, does: &str, command: &str) -> anyhow::Result<()> {
+    if workspace.session().is_some() {
+        return Err(advised(
+            format!("no agent session {does}"),
+            Remedy::run("ask an owner to run it", command),
+        ));
+    }
+    if !workspace.state().is_owner(&workspace.principal()) {
+        bail!("only an owner {does}, and you are not one");
+    }
+    Ok(())
+}
+
+/// The removal of a member that may be written, and what comes with it.
+struct RemovingMember {
+    removing: Removing,
+    principal: PrincipalKey,
+    /// `@bob`.
+    member: String,
+    consequences: MemberConsequences,
+}
+
+impl RemovingMember {
+    fn after_sync(
+        json: bool,
+        workspace: Workspace,
+        relay: Option<&str>,
+        principal: PrincipalKey,
+    ) -> anyhow::Result<Self> {
+        let body = EventBody::MemberRemoved(Signed::sign(
+            &workspace.principal_signer()?,
+            Some(workspace.workforce()),
+            MemberRemoved {
+                principal,
+                written_by: workspace.device_key(),
+            },
+        )?);
+        let removing = Removing::after_sync(json, workspace, relay, body, "their")?;
+        Ok(Self {
+            member: removing.state.principal_label(&principal),
+            consequences: MemberConsequences::of(&removing.state, principal, &removing.results),
+            removing,
+            principal,
+        })
+    }
+
+    /// Writes it. Returns the log it was written to as well.
+    fn write(self, json: bool) -> anyhow::Result<(RemovedMemberView, OnlineLog)> {
+        let Self {
+            removing,
+            principal,
+            member,
+            mut consequences,
+        } = self;
+        let theirs = (removing.state.devices())
+            .filter(|info| info.principal == principal)
+            .map(|info| info.device)
+            .collect();
+        let (event, not_told, log) = removing.write(json, &theirs, "their machines")?;
+        consequences.unreached.extend(not_told);
+        let view = RemovedMemberView {
             member,
             principal: principal.to_string(),
             event: event.id().to_base32(),
             consequences,
-        },
-        |view| format!("removed member {}\n", view.member),
-    )
+        };
+        Ok((view, log))
+    }
+}
+
+#[derive(Serialize)]
+struct ReplacementView {
+    #[serde(flatten)]
+    invite: InviteView,
+    /// The removal of the old key; null when it was removed before.
+    removed: Option<RemovedMemberView>,
+}
+
+/// `wf invite member @bob --replace`: removes the principal key of the member, unless it is
+/// already, and prints a code to go on as them with a new one.
+pub fn replace_key(
+    json: bool,
+    mode: Mode,
+    mut workspace: Workspace,
+    args: &InviteMemberArgs,
+) -> anyhow::Result<()> {
+    let state = workspace.state();
+    let principal = resolve_member(state, &args.handle)?;
+    refuse_unless_owner(
+        &workspace,
+        "replaces the key of a member",
+        "wf invite member --replace",
+    )?;
+    // Asked before the removal, after which nobody could join in their place.
+    if state.shares_handle(&principal) {
+        return Err(advised(
+            format!(
+                "another member is {} too: remove the one who does not belong first",
+                state.principal_label(&principal)
+            ),
+            Remedy::run("see their keys", "wf members"),
+        ));
+    }
+    if state.role_of(&principal) == Some(Role::Founder) {
+        return Err(advised(
+            "the founder's key cannot be replaced",
+            Remedy::run(
+                "fork the workforce with a new one",
+                "wf fork --new-principal",
+            ),
+        ));
+    }
+    let (signer, workforce) = (workspace.principal_signer()?, workspace.workforce());
+    let own = workspace.device_key();
+    let kind = InviteKind::Replacement { principal };
+    let new_invite = || NewInvite::sign(workforce, &signer, kind.clone(), args.expires);
+    let was_owner = state.role_of(&principal) == Some(Role::Owner);
+
+    let view = if state.removal_of_member(principal).is_some() {
+        let new = new_invite()?;
+        let event = workspace.author(new.body.clone())?;
+        ReplacementView {
+            invite: new.view(workspace.state(), own, &event),
+            removed: None,
+        }
+    } else {
+        let removing =
+            RemovingMember::after_sync(json, workspace, args.relay.as_deref(), principal)?;
+        let member = removing.member.clone();
+        if !json {
+            eprint!("{}", removing.consequences.told(&member));
+            eprintln!(
+                "  whoever joins with the code goes on as {member}, with their handle, agents and \
+                 blockers; machines they had can join again"
+            );
+            if was_owner {
+                eprintln!(
+                    "  they are no owner then: give them the role again with `wf owner add {member}`"
+                );
+            }
+        }
+        let question = format!("Remove the key of {member} and print a code for a new one?");
+        if mode == Mode::Interactive && !confirm(&question)? {
+            bail!("the key of {member} was not replaced");
+        }
+        let before = &removing.removing;
+        let reached =
+            before.reached(|device| before.state.principal_of(&device) != Some(principal));
+        let (removed, mut log) = removing.write(json)?;
+        let new = new_invite()?;
+        let (event, _) = log.author(new.body.clone(), reached).with_context(|| {
+            Advised::new(
+                format!("{member} was removed, but the invite could not be written"),
+                Remedy::new("run the same command again"),
+            )
+        })?;
+        ReplacementView {
+            invite: new.view(&log.state()?, own, &event),
+            removed: Some(removed),
+        }
+    };
+    emit(json, &view, |view| render_invite(&view.invite, &kind))
 }

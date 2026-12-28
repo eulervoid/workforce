@@ -727,6 +727,8 @@ pub enum InviteCommand {
     ///
     /// Only an owner invites a member. Needs your principal key. Members trust each other: a new
     /// one can read all code, every transcript and work not committed yet.
+    ///
+    /// With `--replace`, a member whose principal key was lost or stolen goes on with a new one.
     Member(InviteMemberArgs),
 }
 
@@ -778,11 +780,24 @@ pub struct InviteDeviceArgs {
 
 #[derive(Args)]
 pub struct InviteMemberArgs {
-    /// The handle of the new member, such as `bob` or `@bob`.
+    /// The handle of the new member, such as `bob` or `@bob`; with `--replace` that of the member,
+    /// or the start of their key.
     pub handle: String,
+    /// Replace the principal key of this member, which was lost or stolen.
+    ///
+    /// Removes the key at once, as `wf members remove` does, with all their machines: it syncs
+    /// first and asks at a terminal. Whoever joins with the code has a new key and goes on as this
+    /// member, with their handle, agents and blockers. Works for a member who was removed too. Only
+    /// the founder replaces the key of an owner, and for that of the founder it takes `wf fork`.
+    #[arg(long)]
+    pub replace: bool,
     /// How long the code works, such as `24h` or `30m`.
     #[arg(long, default_value = "24h")]
     pub expires: humantime::Duration,
+    /// With `--replace`, use this relay server instead of the default ones. The daemon has its own
+    /// network, so this only matters while it is stopped.
+    #[arg(long, value_name = "URL", requires = "replace")]
+    pub relay: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -796,8 +811,9 @@ pub enum DeviceCommand {
     /// Syncs first, so that as much as possible of what the machine wrote counts, and asks at a
     /// terminal. Its sessions end, other machines can take its tasks, and no device that knows of
     /// the removal answers it. Needs your principal key. If the machine held a copy of a principal
-    /// key, that key can add machines again: remove the member too, or for the founder's key fork
-    /// the workforce.
+    /// key, that key can add machines again: replace it with `wf invite member <handle> --replace`,
+    /// or for the founder's key fork the workforce. A removed machine joins again only with a new
+    /// invite.
     Remove(DeviceRemoveArgs),
     /// Print a git allowed-signers file of the workforce's devices.
     ///

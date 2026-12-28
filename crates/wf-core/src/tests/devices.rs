@@ -130,7 +130,7 @@ fn binding_rules() {
         Err(Invalid::UnknownInvite(fixture.genesis.id()))
     );
 
-    // Not the first event of the device.
+    // `prev` is an event of another device.
     let late = forged(&vm, &|content| {
         content.seq = 2;
         content.prev = Some(invite.id());
@@ -148,7 +148,8 @@ fn binding_rules() {
         (after, Event::sign_content(content, &vm).unwrap())
     };
     let (mut after, second) = late_with_prev;
-    assert_eq!(receive(&mut after, second), Err(Invalid::BindingNotFirst));
+    // A device may join again.
+    assert_eq!(receive(&mut after, second), Ok(Disposition::Applied));
 
     // Claiming to act for someone else.
     let impersonation = forged(&vm, &|content| {

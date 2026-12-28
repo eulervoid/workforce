@@ -9,7 +9,9 @@ use anyhow::{Context, bail};
 use serde::Serialize;
 use wf_core::event::{DeviceProfile, Event, EventBody, InviteCreated, InviteKind, MemberAccepted};
 use wf_core::id::{HashId, WorkforceId};
-use wf_core::identity::{Actor, DeviceKey, DeviceSigner, InviteSigner, PrincipalSigner, Signed};
+use wf_core::identity::{
+    Actor, DeviceKey, DeviceSigner, InviteSigner, PrincipalKey, PrincipalSigner, Signed,
+};
 use wf_core::invite::InviteCode;
 use wf_core::name::{AgentName, Handle, Requirement};
 use wf_core::remedy::{Advised, Remedy};
@@ -330,68 +332,94 @@ pub fn invite_member(
     invite(json, workspace, InviteKind::Member { handle }, args.expires)
 }
 
-/// Writes an invite of `kind` that works for `expires`, and prints its code, which names this
-/// device and the other devices of its principal to join through.
+/// Writes an invite of `kind` that works for `expires`, and prints its code.
 fn invite(
     json: bool,
     workspace: &mut Workspace,
     kind: InviteKind,
     expires: humantime::Duration,
 ) -> anyhow::Result<()> {
-    let principal = workspace.principal_signer()?;
-    let device = workspace.device_key();
-    let workforce = workspace
-        .state()
-        .workforce_id()
-        .context("the workforce has no genesis")?;
-    let now = wf_store::now_ms();
-    let lifetime = u64::try_from(Duration::from(expires).as_millis()).unwrap_or(u64::MAX);
-    let expires_ms = now.saturating_add(lifetime);
+    let signer = workspace.principal_signer()?;
+    let new = NewInvite::sign(workspace.workforce(), &signer, kind, expires)?;
+    let event = workspace.author(new.body.clone())?;
+    let view = new.view(workspace.state(), workspace.device_key(), &event);
+    emit(json, &view, |view| render_invite(view, &new.kind))
+}
 
-    let joiner = match &kind {
-        InviteKind::Device => "on the new machine".to_string(),
-        InviteKind::Member { handle } => format!("on @{handle}'s machine"),
-    };
-    let reads = match &kind {
-        InviteKind::Device => String::new(),
-        InviteKind::Member { handle } => format!(
-            "@{handle} will be able to read all code, every transcript and work not committed yet\n"
-        ),
-    };
-    let secret = InviteSigner::generate(rand::random());
-    let statement = InviteCreated {
-        kind,
-        invite: secret.key(),
-        expires_ms,
-    };
-    let event = workspace.author(EventBody::InviteCreated(Signed::sign(
-        &principal,
-        Some(workforce),
-        statement,
-    )?))?;
-    let mut bootstrap = vec![device];
-    bootstrap.extend(
-        peers_of(workspace.state(), device)
-            .into_iter()
-            .filter(|peer| workspace.state().principal_of(peer) == Some(principal.key())),
-    );
-    let code = InviteCode::new(workforce, event.id(), &secret, bootstrap);
-    let expires = i64::try_from(expires_ms)
-        .ok()
-        .and_then(|millis| jiff::Timestamp::from_millisecond(millis).ok())
-        .map_or_else(|| "unknown".to_string(), |time| time.to_string());
-    emit(
-        json,
-        &InviteView {
+/// An invite that is not written yet, with what makes its code.
+pub(crate) struct NewInvite {
+    pub(crate) body: EventBody,
+    kind: InviteKind,
+    secret: InviteSigner,
+    signer: PrincipalKey,
+    expires_ms: u64,
+}
+
+impl NewInvite {
+    /// Signs an invite of `kind` that works for `expires` from now on.
+    pub(crate) fn sign(
+        workforce: WorkforceId,
+        signer: &PrincipalSigner,
+        kind: InviteKind,
+        expires: humantime::Duration,
+    ) -> anyhow::Result<Self> {
+        let lifetime = u64::try_from(Duration::from(expires).as_millis()).unwrap_or(u64::MAX);
+        let expires_ms = wf_store::now_ms().saturating_add(lifetime);
+        let secret = InviteSigner::generate(rand::random());
+        let statement = InviteCreated {
+            kind: kind.clone(),
+            invite: secret.key(),
+            expires_ms,
+        };
+        Ok(Self {
+            body: EventBody::InviteCreated(Signed::sign(signer, Some(workforce), statement)?),
+            kind,
+            secret,
+            signer: signer.key(),
+            expires_ms,
+        })
+    }
+
+    /// The code, once `event` carries the invite. It names `device`, this one, and the other
+    /// devices of its principal to join through.
+    pub(crate) fn view(&self, state: &State, device: DeviceKey, event: &Event) -> InviteView {
+        let mut bootstrap = vec![device];
+        bootstrap.extend(
+            peers_of(state, device)
+                .into_iter()
+                .filter(|peer| state.principal_of(peer) == Some(self.signer)),
+        );
+        let workforce = event.content.workforce.expect("an invite is no genesis");
+        let code = InviteCode::new(workforce, event.id(), &self.secret, bootstrap);
+        let expires = i64::try_from(self.expires_ms)
+            .ok()
+            .and_then(|millis| jiff::Timestamp::from_millisecond(millis).ok())
+            .map_or_else(|| "unknown".to_string(), |time| time.to_string());
+        InviteView {
             code: code.to_string(),
             expires,
-        },
-        |view| {
+        }
+    }
+}
+
+pub(crate) fn render_invite(view: &InviteView, kind: &InviteKind) -> String {
+    let (joiner, then) = match kind {
+        InviteKind::Device => ("on the new machine".to_string(), String::new()),
+        InviteKind::Member { handle } => (
+            format!("on @{handle}'s machine"),
             format!(
-                "{}\nvalid until {}; {joiner}, inside a clone of this repository, run:\n  wf join <code> --name <machine>\nthis machine must be online: run `wf daemon start` or `wf sync --serve`\n{reads}",
-                view.code, view.expires
-            )
-        },
+                "@{handle} will be able to read all code, every transcript and work not committed yet\n"
+            ),
+        ),
+        InviteKind::Replacement { .. } => (
+            "on a machine of theirs".to_string(),
+            "it may be one they had, unless its device key was stolen too; for each of the others they run `wf invite device` there\n"
+                .to_string(),
+        ),
+    };
+    format!(
+        "{}\nvalid until {}; {joiner}, inside a clone of this repository, run:\n  wf join <code> --name <machine>\nthis machine must be online: run `wf daemon start` or `wf sync --serve`\n{then}",
+        view.code, view.expires
     )
 }
 
@@ -408,6 +436,8 @@ pub struct JoinView {
     /// Where the principal key of the new member is, when a member invite made this machine's
     /// principal a new member.
     pub principal_key: Option<String>,
+    /// Whether the new key goes on for one that was removed, rather than for a new member.
+    pub replaces_key: bool,
     /// What this machine says of itself since an earlier run of the join, when this run asked for
     /// something else, which was not used.
     pub kept_profile: Option<DeviceProfile>,
@@ -549,10 +579,11 @@ fn join_with(
     if let Some(mut client) = data.connect_daemon()? {
         let device = client.device();
         // A daemon that does not serve the workforce yet answers with an error.
-        if let Ok(state) = client.state(code.workforce) {
-            refuse_a_second_join(&state, device, code)?;
-        }
-        let member_key = member_key(data, code)?;
+        let before = match client.state(code.workforce) {
+            Ok(state) => binding_before(data, &state, device, code)?,
+            Err(_) => BindingBefore::None,
+        };
+        let member_key = member_key(data, code, before)?;
         client.join(
             code.workforce,
             code,
@@ -570,9 +601,9 @@ fn join_with(
     let device = data.device_or_create()?;
     let store = workspace::store_path(data, &code.workforce)?;
     let replica = Replica::open_at(&store, code.workforce)?;
-    refuse_a_second_join(replica.state(), device.key(), code)?;
+    let before = binding_before(data, replica.state(), device.key(), code)?;
     drop(replica);
-    let member_key = member_key(data, code)?;
+    let member_key = member_key(data, code, before)?;
     let accepted = accept(&member_key, code, device.key())?;
     let storage = StorageHandle::open(store, code.workforce, listen_from_now(), || None, |_| {})?;
 
@@ -670,23 +701,60 @@ async fn build_repository(
     Ok(())
 }
 
-/// Fails for a device that is bound already, other than by this invite: a join with it that
-/// stopped halfway may run again.
-fn refuse_a_second_join(state: &State, device: DeviceKey, code: &InviteCode) -> anyhow::Result<()> {
+/// Whether this machine was in the workforce when it joins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BindingBefore {
+    /// It was not, or only by this invite: a join with it that stopped halfway may run again.
+    None,
+    /// It was, and was removed, so that it may join again.
+    Removed,
+}
+
+/// Fails for a device that is bound already, other than by this invite, and was not removed as far
+/// as this machine knows.
+fn binding_before(
+    data: &DataDir,
+    state: &State,
+    device: DeviceKey,
+    code: &InviteCode,
+) -> anyhow::Result<BindingBefore> {
+    let notice = RemovalNotice::at(data.removal_notice(&code.workforce));
+    if notice.removed_by(state, device).is_some() {
+        return Ok(BindingBefore::Removed);
+    }
     let redeemed_here = state
         .invite(&code.invite)
         .is_some_and(|invite| invite.redeemed_by.contains(&device));
     if state.principal_of(&device).is_some() && !redeemed_here {
-        bail!("this machine has already joined the workforce");
+        return Err(advised(
+            "this machine has already joined the workforce",
+            Remedy::run(
+                "if it was removed, let it learn so from another machine and join again",
+                "wf sync",
+            ),
+        ));
     }
-    Ok(())
+    Ok(BindingBefore::None)
 }
 
 /// The principal key of the new member, in case the invite is a member invite, which the join
 /// learns only from the log it receives: the one an earlier run of this join kept, or a new one.
 /// It is kept at `<wf>/principal.key` before the join writes `MemberJoined`, so a member is never
-/// without their key; a device invite has a new one removed again.
-fn member_key(data: &DataDir, code: &InviteCode) -> anyhow::Result<PrincipalSigner> {
+/// without their key; a device invite has a new one removed again. On a machine that was in the
+/// workforce before, the key it has is of who it was then: a new one waits beside it.
+fn member_key(
+    data: &DataDir,
+    code: &InviteCode,
+    before: BindingBefore,
+) -> anyhow::Result<PrincipalSigner> {
+    if let Some(joining) = data.joining_principal(&code.workforce)? {
+        return Ok(joining);
+    }
+    if before == BindingBefore::Removed {
+        let principal = PrincipalSigner::generate(rand::random());
+        data.store_joining_principal(&code.workforce, &principal)?;
+        return Ok(principal);
+    }
     if let Some(kept) = data.principal(&code.workforce)? {
         return Ok(kept);
     }
@@ -737,12 +805,16 @@ fn finish_join(
     let target = policy.merge.target.as_str();
     let repository = wf_vcs::bare_repository(&data.workforce(&code.workforce));
     let key_file = data.principal_key(&code.workforce);
+    let was_here_before = data.joining_principal(&code.workforce)?.is_some();
+    if was_here_before {
+        data.settle_joining_principal(&code.workforce, principal)?;
+    }
     let principal_key = if principal == member_key.key() {
         Some(key_file.display().to_string())
     } else {
         // A device invite: the device acts for the principal who invited it. A key that signs
         // for no member was made for this join; one of a member was put here on purpose.
-        if state.member(&member_key.key()).is_none() {
+        if !was_here_before && state.member(&member_key.key()).is_none() {
             std::fs::remove_file(&key_file).with_context(|| {
                 format!(
                     "removing {}, which this join does not need",
@@ -775,6 +847,7 @@ fn finish_join(
             target: target.to_string(),
             repository: repository.display().to_string(),
             principal_key,
+            replaces_key: state.replaced_keys(principal).next().is_some(),
         },
         render_join,
     )
@@ -811,8 +884,13 @@ fn render_join(view: &JoinView) -> String {
         ));
     }
     if let Some(key) = &view.principal_key {
+        let who = if view.replaces_key {
+            format!("you go on as {principal} with a new key")
+        } else {
+            format!("you are a new member, {principal}")
+        };
         out.push_str(&format!(
-            "you are a new member, {principal}; your principal key is {key}: keep a copy, nothing else signs as you\n",
+            "{who}; your principal key is {key}: keep a copy, nothing else signs as you\n",
         ));
     }
     if let Some(key) = &view.missing_git_config {
@@ -887,6 +965,7 @@ mod tests {
             events: 12,
             repository: repository.display().to_string(),
             principal_key: None,
+            replaces_key: false,
             kept_profile: None,
             target: "main".to_string(),
             has_target,

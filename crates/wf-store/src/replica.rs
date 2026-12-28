@@ -19,7 +19,7 @@ pub const SNAPSHOT_INTERVAL: usize = 256;
 
 /// Bumped whenever the serialized shape of [`State`] or [`EventIndex`] changes. Snapshots are a
 /// cache: a mismatch discards the snapshot and refolds from the log.
-const SNAPSHOT_FORMAT: u32 = 44;
+const SNAPSHOT_FORMAT: u32 = 45;
 
 /// What a snapshot depends on besides the log. The version of wf covers what a release changed;
 /// the others what changed between two builds of one version.
@@ -509,18 +509,23 @@ pub fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use wf_core::id::EventId;
-    use wf_core::testing::{golden_forking_state, golden_state};
+    use wf_core::testing::{golden_forking_state, golden_replaced_state, golden_state};
 
     use super::*;
 
     /// Postcard is not self-describing, so a snapshot of another shape can decode into a wrong
-    /// `State` instead of failing. The pin below is of the encoded `golden_state()` and
-    /// `golden_forking_state()`, each with its index.
+    /// `State` instead of failing. The pin below is of the encoded `golden_state()`,
+    /// `golden_forking_state()` and `golden_replaced_state()`, each with its index.
     #[test]
     fn golden_snapshot_bytes() {
-        let (state, forking) = (golden_state(), golden_forking_state());
+        let states = [
+            golden_state(),
+            golden_forking_state(),
+            golden_replaced_state(),
+        ];
         let encoded =
-            wf_core::encoding::encode(&(&state, state.index(), &forking, forking.index())).unwrap();
+            wf_core::encoding::encode(&states.each_ref().map(|state| (state, state.index())))
+                .unwrap();
         let hash = EventId::of(&encoded).to_string();
         assert_eq!(
             (SNAPSHOT_FORMAT, encoded.len(), hash.as_str()),
@@ -532,8 +537,8 @@ mod tests {
     }
 
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
-        44,
-        30_066,
-        "645kvwswlvduapdkdo4lkohlwqepe2d43fidmdr5nlhq2z2fiv4a",
+        45,
+        36_206,
+        "gw4athw3ppnjhozixfqx255khxzic6xrm4fb4pnt2jx344t5yqaa",
     );
 }

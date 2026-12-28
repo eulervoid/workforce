@@ -1013,7 +1013,7 @@ fn the_removed_device_can_check_what_the_others_refuse_it_with() {
 }
 
 #[test]
-fn a_device_that_knows_of_its_removal_writes_nothing_more_and_cannot_join_again() {
+fn a_device_that_knows_of_its_removal_writes_nothing_more() {
     let fixture = Fixture::new(2);
     let [keeper, lost] = &fixture.devices[..] else {
         unreachable!()
@@ -1027,12 +1027,4 @@ fn a_device_that_knows_of_its_removal_writes_nothing_more_and_cannot_join_again(
     peer.write(keeper, founder, 2_000, fixture.remove_device(0, lost.key()));
     let by = "@ada".to_string();
     assert_eq!(check(&peer), Err(PolicyViolation::AuthorRemoved { by }));
-
-    let (invite, secret) = fixture.invite(&peer.state, 2_001, 99_000);
-    peer.applies(&invite);
-    let proof = (secret.prove(fixture.workforce(), invite.id(), lost.key())).unwrap();
-    assert_eq!(
-        (peer.state).check_join(&invite.id(), lost.key(), &proof, 2_002),
-        Err(JoinRefusal::Removed)
-    );
 }

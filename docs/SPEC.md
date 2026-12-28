@@ -168,7 +168,7 @@ keys, the machine config, and the branches of a principal's own checkout.
 * **Principal key** (ed25519): signs authority statements (genesis, policy, invites, joining as a
   member, removals of devices and members, adding and removing owners, fork announcements). One per member of a workforce, at `<wf>/principal.key` on the devices
   of that member that have it: `wf init` generates the founder's, `wf join` with a member invite the
-  new member's, `wf fork` copies it or, with `--new-principal`, makes a new one. A device joined with
+  new member's, or the new one of a member whose key was replaced, `wf fork` copies it or, with `--new-principal`, makes a new one. A device joined with
   a device invite never has it, so it cannot invite, remove a device or a member, set policy or fork. *Planned:* a key provider (OS keychain, 1Password, ssh-agent) behind
   the one function that loads it.
 * **Device key** (ed25519): one per machine, never copied. Signs every event and is the iroh
@@ -292,7 +292,8 @@ what decides is not when a peer learns of the removal but what the removal had s
 void** (section 6, Void events), whatever its clock says: a backdated event is not in the past of a
 removal that never saw it.
 
-* Of several removals of one device, an event has to be in the past of each.
+* Of several removals of one device, an event has to be in the past of each, but for those the device
+  joined again after (below).
 * An invite the removed device made can only be redeemed by a join in the past of the removal. A
   later join is void, and with it all that the device that joined writes and whoever it invites;
   otherwise an invite prepared in time would be a way back in. A device that knows of the removal
@@ -307,12 +308,20 @@ removal that never saw it.
   an author had seen, so that would void nearly everyone's later work.
 
 A device with a copy of the principal key can sign removals and invites, so removing it is not
-enough: the member has to be removed too (below), or for the founder's key the workforce forked
+enough: the member's key has to be replaced too (below), or for the founder's key the workforce forked
 (section 7). The log does not say which machines hold a copy, since
-the principal may have copied it by hand, so `wf device remove` always says so. A removal cannot be undone, and a device whose join is
-void cannot join again: a join is the first event of a feed, and there is one device key per machine.
-A new member whose join was void needs a new principal key too, as admission still knows the old one
-as a member.
+the principal may have copied it by hand, so `wf device remove` always says so.
+
+**A removed device can join again, with a new invite.** A removal cannot be undone, but whoever may
+invite the device can let it in again. It keeps its device key, and its feed goes on: the join
+is an event in it like any other, and what the device writes is judged by the latest join before it.
+
+* The invite has to have the removal in its causal past: whoever made it knew of the removal. What the
+  device writes after such a join counts; what the removal had not seen stays void. One removal that the
+  invite had not seen keeps the device out, so an invite prepared in time is still no way back.
+* This holds for the removal of a device. No join lets a removed principal key in again: the member goes
+  on with another key (below), on the machines they had or on others.
+* A device whose join was void joins again in the same way, with an invite that counts.
 
 ### Removing a member
 
@@ -320,7 +329,7 @@ A `MemberRemoved` takes a principal out of the workforce with all their devices,
 without a fork. An owner removes members who are not owners, the founder anyone but themselves. No one
 removes the founder, whom the genesis names, and no one removes themselves: who wants to leave asks an
 owner. All that holds for the removal of a device holds here (what counts, void and mutual removals,
-the invites, no way back), with this difference:
+the invites), with this difference:
 
 **What counts is decided by the principal an event was written as, not by a list of devices.** What
 the member, their agents or their daemons wrote outside the causal past of the removal is void on
@@ -342,9 +351,36 @@ What was waiting on them goes on:
 
 **Decision: the handle of a removed member stays theirs.** A member invite for it is refused. Rejected:
 giving it to a new member, as a fork can. Every `@bob` in older comments, mentions and blockers
-would then name the newcomer and ask them. Who comes back joins as a new member, with a new
-principal key and another handle. When two members had one handle (section 14) and one was removed, the
+would then name the newcomer and ask them. Only who comes back in their place, with an invite that
+says so, has it again (below). When two members had one handle (section 14) and one was removed, the
 other has it alone, and the removed one is shown by their short key.
+
+### Replacing a member's key
+
+A member whose principal key was lost or stolen goes on with a new one, without a fork: an owner removes the
+old key and invites them with `InviteCreated` of the kind `Replacement{principal}`, which names the
+key it replaces. Whoever joins with it is the same member with another key. The founder's key takes a
+fork, as the genesis fixes it, and only the founder replaces that of an owner. A member who was removed
+for any other reason comes back in the same way.
+
+* **The old key stops counting at the removal**, not when the new one joins: whoever stole it could use it until
+  then. So the invite is admitted only after a `MemberRemoved` of that key in its causal past, and what the
+  old key signs outside the past of the removal is void on every device.
+* **What was of the old key is of the new one**: the handle, tasks, drafts, comments, mentions and read
+  marks, and the agents with their blockers. This holds over any number of replacements. Until somebody
+  joins, all is as after any removal: the blockers wait on the owners.
+* **The role of an owner is not taken over.** The founder gives it again, so that whoever has the code does
+  not get more by it than a member has.
+* **The agents are defined again** by the device that joins, with their last definition, since an agent acts
+  under its principal's key. Sessions of the old key have ended.
+* **Machines the member had** join again with the code or, once one of them has the new key, with a device
+  invite of the new key. A machine that `wf device remove` took out needs an invite made after
+  that.
+* When a code is redeemed twice, the earliest join whose key was not removed goes on as the member. The
+  other is flagged as with any member invite. Once the wrong one is removed, the other takes over.
+
+Rejected: a statement in which the old key names the new one, as whoever stole it could sign that too, and
+who lost it cannot; and naming the handle in the invite instead of the key, as handles can be shared.
 
 ## 6. Event log
 
@@ -448,7 +484,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 2 | `PolicySet` | `Signed<PolicySet>`: `policy` (TOML text, verbatim), and the `hlc` of the event that carries it, so the signed statement cannot be written into a newer event to roll the policy back |
 | 3 | `AgentDefined` | `name`, `harness`, `model: Option`, `capabilities`, `roles` (a set of `Work`, `Review`, `Supervise`, `Diagnose`, never empty), `autonomy{start, nudges, park_timeout, background_limit, max_duration: Option, permissions}`, `instructions: Option` (*`lanes` in place of `roles` before event version 6*) |
 | 4 | `AgentRemoved` | `name`: gone until defined again; its sessions stay valid |
-| 5 | `InviteCreated` | `Signed<InviteCreated>`: `kind` (`Device`: another device of the signer; `Member{handle}`: a new member, by an owner), `invite: InviteKey`, `expires_ms` |
+| 5 | `InviteCreated` | `Signed<InviteCreated>`: `kind` (`Device`: another device of the signer; `Member{handle}`: a new member, by an owner; `Replacement{principal}`: a new key for the member whose removed key this is, by an owner), `invite: InviteKey`, `expires_ms` |
 | 6 | `DeviceBound` | `invite: EventId`, `proof` by the invite key |
 | 7 | `DeviceProfile` | `name`, `hardware` (requirements in one string, comma or space separated), `agents: {agent → max_sessions}`, `max_sessions` |
 | 8 | `ForkAnnounced` | `Signed<ForkAnnounced>`: `to: WorkforceId`, `members` |
@@ -467,7 +503,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 22 | `WorkforceRenamed` | `Signed<WorkforceRenamed>`: `name`, and the `hlc` of the event that carries it, as for `PolicySet`, so an old rename cannot roll the name back. The id, items, members and devices stay |
 | 23 | `SessionUsage` | `session`, `usage`: what the session used, as its daemon counted it from the transcript (section 13): `counting`, the version of the counting; `tokens`, per model (`model: Option`, none when the harness does not say), `input`, `output`, `thought`, `cache_read`, `cache_write`; `cost: {currency → millionths}`; `turns`, `turns_without_tokens`, `turns_without_cost`; `turn_time_ms`, prompt to the turn's end, summed over turns; `tool_calls`, `failed_tool_calls` |
 | 24 | `MentionsRead` | `item`, `up_to: CommentId`: a principal read the mentions on the item up to that comment, that one included, without answering them (section 8). Admitted when `up_to` is in the causal past of the event |
-| 25 | `MemberJoined` | `invite: EventId`, a `Member` invite; `proof` by the invite key, as for `DeviceBound`; `accepted: Signed<MemberAccepted>`: `invite`, `device`, signed by the new member's principal key, the event's actor. Binds the author device to the new member, whose handle is the invite's (section 14) |
+| 25 | `MemberJoined` | `invite: EventId`, a `Member` or `Replacement` invite; `proof` by the invite key, as for `DeviceBound`; `accepted: Signed<MemberAccepted>`: `invite`, `device`, signed by the new member's principal key, the event's actor. Binds the author device to the new member, whose handle is the invite's (section 14) |
 | 26 | `SessionTime` | `session`, `tool_time`: where the time of the session's turns went, counted with its `SessionUsage` from the same pass over the transcript (section 13): `counting`, the same as the usage's; `total_ms`, the union of its tool calls' intervals within turns; `by_kind: {ToolKind → ms}` (ACP's kinds: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `by_command: {key → ms}` for `execute` calls, each a union as `total_ms` is |
 | 27 | `CheckRun` | `task`, `stage` (`Submission{session}`, `Merge`), `waited_ms`, how long the run waited for the check worktree, and `checks`, per check of the policy in its order its `name` and `outcome`: `Passed{ms}`, `Failed{ms, target_ms: Option}` (its run on the target's own tree, none when it did not run there), `TimedOut{ms}`, or `Skipped`, as it passed on the same tree before. Written by the daemon that ran the checks once the run ended (section 10) |
 | 28 | `BundleCreated` | `title`, `body`, `priority: Option`, `target: Option<BranchName>`, `state` (`Draft` or `Open`) (section 8, Bundles) (*without `target` before event version 7*) |
@@ -597,8 +633,8 @@ in two kinds.
 most 1 MiB, encoded;
 device signature; workforce; all parents known; `prev` is the author's `seq - 1`; `hlc` above every
 parent's and neither part at its maximum; the author is a bound device and the actor belongs to its
-principal, by the binding that the author's feed starts with on the branch the event continues (a `DeviceBound` as the author's first event, with its invite among its deps and a valid
-proof, binds it; a `MemberJoined` likewise, and makes its actor a member); an agent actor is a defined agent and its session belongs to that agent on that
+principal, by the latest binding before it on the branch of the author's feed that the event continues (that of the genesis, or a `DeviceBound` anywhere in the feed, with its invite among its deps and a valid
+proof; a `MemberJoined` likewise, which makes its actor a member); an agent actor is a defined agent and its session belongs to that agent on that
 device; authority bodies carry a valid principal signature of the event's actor (the founder's for
 `OwnerAdded` and `OwnerRemoved`; for an owner's, that of the founder or of a principal with an
 `OwnerAdded` in the event's causal past, for `PolicySet`, `WorkforceRenamed`, `ForkAnnounced` and a `Member` invite, a member's for a `Device`
@@ -608,7 +644,7 @@ owner signed, and to the founder only if the founder signed; a `MemberRemoved`,
 which an owner signs, names its own author as `written_by` and a principal who is a member in the
 event's causal past, neither the founder nor its signer; an `OwnerAdded` or `OwnerRemoved` names
 the `hlc` of its own event and a principal other than the founder, who is a member, or for a removal
-has an `OwnerAdded`, in the event's causal past, and an `OwnerRemoved` its own author as `written_by`; a `MemberJoined` redeems a `Member` invite, and its `accepted` names that invite and the
+has an `OwnerAdded`, in the event's causal past, and an `OwnerRemoved` its own author as `written_by`; a `Replacement` invite names a principal whose `MemberRemoved` is in the event's causal past; a `MemberJoined` redeems a `Member` or `Replacement` invite, and its `accepted` names that invite and the
 author device and is signed by the actor's principal, which is not a member in the event's causal
 past; a `PolicySet`
 or `WorkforceRenamed` names the `hlc` of its own event, and a `WorkforceRenamed` a name that is not
@@ -639,8 +675,8 @@ only a principal writes.
   workforce keeps the store from opening.
 * Events with missing parents wait in a **pending set** (at most 10,000, of them 64 that bind a device
   or a member, including events waiting
-  on a fork's history, which first need a bound device of their actor's principal, or a
-  `DeviceBound` or `MemberJoined` at `seq` 1; a device bound only later is refused, and sync offers its events again once
+  on a fork's history, which first need a bound device of their actor's principal, or to be a
+  `DeviceBound` or `MemberJoined`; a device bound only later is refused, and sync offers its events again once
   the history is complete; history events need consistent `seq`/`prev`) and are applied when their parents arrive. Any arrival order and duplication
   give the same state, tested with generated event sets and a simulation of 1,000 sync schedules.
 
@@ -670,7 +706,8 @@ a verdict records of the round limit. The fold keeps whatever a peer wrote.
   resolved at query time, since resolution depends on what is known.
 * Each target branch has a chain of its own, of the moves and merges that name it (section 10).
 * Handles come from the genesis seeds, and that of a member who joined later from the invite of its
-  earliest `MemberJoined`; a device bound twice resolves to its earliest `DeviceBound` or `MemberJoined`. What it wrote on
+  earliest `MemberJoined`, or for a `Replacement` invite that of the key it replaces; a device bound twice resolves to its earliest `DeviceBound` or `MemberJoined`,
+  but one that joined again later in its feed to the latest of those. What it wrote on
   the branch of another binding stays of the principal of that one: admission cannot ask which is the
   earliest, as an earlier one may still arrive.
 * The workforce's name is a last-writer-wins register: the latest by stamp, from the genesis or a
@@ -698,7 +735,11 @@ an owner by who was none, with what came in by a member invite among it (section
 * **What a removal had seen is worked out once**, when it is applied, as the position it had reached
   in the feed of the device (one per branch of a feed that equivocated) and the joins by the
   device's invites; for a member, in the feeds of all their devices. What arrives later was not seen
-  by it.
+  by it. A join keeps which removals of its device the invite had seen: they do not concern what the device
+  writes from that join on.
+* **Who goes on for a replaced key is judged with the removals**, as a void join replaces nobody. The
+  events keep the key they were signed with, and admission asks only for that one; the fold and
+  the queries read it as the current key of the member.
 * **Folding again.** A removal can arrive after events it makes void were folded. Then the state is
   folded again from the log (`State::is_outdated`, `State::refold`), and the store writes a snapshot
   of it. When nothing that was folded changes, the usual case, it is not. A removal that turns out
@@ -772,6 +813,8 @@ removing someone: a device or a member is removed without it (section 5).
 * Excluded members and devices, and those that were removed before, are absent from the new seeds, so their events are not admitted and
   their sync connections are refused once they name the fork. A lost machine is excluded as a device;
   the forker cannot exclude itself.
+* The seed of a member whose key was replaced lists the keys before as `previous`, so what they wrote
+  stays theirs.
 * `--new-principal` founds the fork with a fresh principal key, for when the lost machine held it;
   the seed lists the old key as `previous`.
 * Any member that holds the principal key on the machine can fork and becomes the founder. An owner
@@ -3004,6 +3047,7 @@ is empty then, and agents have no code until the target is pushed to it.
 ```
 wf invite device [--expires 24h]                # on a machine with the principal key; prints wfi2...
 wf invite member <handle> [--expires 24h]       # owners: a new member, a principal of their own
+wf invite member <handle|key> --replace [--expires 24h]   # owners: a new key for this member
 wf join <code> [--name] [--max-sessions] [--agent NAME=N] [--hardware]   # on the new machine, in a clone
 ```
 
@@ -3017,7 +3061,7 @@ member is at the end.
    hash), so a mistyped code is refused before anything is done with it, and starts with `wfi` and
    the version of this format, which goes up whenever the format changes (`2`: the checksum).
 2. **Invites are self-authorizing.** The principal signs `InviteCreated{kind, invite key, expires}`.
-   The joiner writes `DeviceBound` as the first event of its feed, with the invite among its deps and
+   The joiner writes `DeviceBound`, as the first event of its feed unless it was in the workforce before, with the invite among its deps and
    a proof by the invite key over its own device key. Any peer verifies it offline; no owner needs to
    be online, the new device never sees the principal key, and nothing in the log could bind another
    device.
@@ -3034,7 +3078,7 @@ member is at the end.
 **A member invite** names the new member's handle: `wf invite member` refuses a handle that a member
 or another open member invite in the inviter's state has. Joining with it, `wf join` generates a
 principal key for the new member and keeps it at `<wf>/principal.key`, then writes `MemberJoined`
-instead of `DeviceBound` as the device's first event: the same proof by the invite key, and the new
+instead of `DeviceBound`: the same proof by the invite key, and the new
 principal's signature over the invite and the device. The CLI keeps the principal key and signs that
 statement, as for the genesis at `wf init` (section 14, Creating). The new member then defines
 agents and invites their other devices as any member does; their sessions, comments and verdicts are
@@ -3045,6 +3089,20 @@ with one handle, on every peer alike: `wf members` flags both, a mention of the 
 neither, and the fix is `wf members remove <key>` for the one who does not belong. One principal key joining twice, through two invites
 or two devices at once, is one member: its first `MemberJoined` by `(hlc, id)` gives the handle, and
 the others bind their devices to it.
+
+**A replacement invite** (section 5, Replacing a member's key) comes from `wf invite member @bob --replace`. It
+does what `wf members remove` does first (syncs, says what follows, asks at a terminal and writes the
+removal), unless that member is removed already, and then writes the invite and prints its code. `--json` has
+the removal as `removed`. It refuses the founder's key, a handle that two members share, a caller who is
+no owner and an agent session. If the code leaks, the fix is that of a leaked member invite: `wf members
+remove <key>` for the one who does not belong, and the other one goes on as the member.
+
+**A machine that was in the workforce before** joins with the same command, once it knows that it was
+removed; until then it is told to run `wf sync`. The join learns only from the log whose device it becomes,
+so a new principal key waits in `keys/<wf>.joining.key` in the data directory. When the join is
+done, the new key moves to `<wf>/principal.key` if the invite was for a member, and is deleted otherwise. A key
+of somebody else that was there is not deleted but set aside, as `keys/<wf>.<short key>.key`. Sandboxes
+deny all of `keys/`.
 
 *Planned:* an interactive join that offers to host agents and install a service,
 mDNS for LAN-only use.
@@ -3059,12 +3117,12 @@ already.
    work counts, and the rest is void.
 2. It says what follows: the sessions that end, whether the machine synced, which other devices did
    not and so serve it until they do, and that whoever has a copy of the principal key can add
-   machines again, with what helps then: removing the member, or a fork for the founder's key. At a terminal it asks; elsewhere it goes on, and
+   machines again, with what helps then: replacing the member's key, or a fork for the founder's. At a terminal it asks; elsewhere it goes on, and
    `--json` has the same in fields (`ended_sessions`, `not_synced`, `unreached`, `key_warning`).
 3. It writes the event. A daemon announces it as any write; without one the command syncs once more
    with the devices it reached.
 
-A machine that was removed cannot join again with its device key. `wf device list`, `wf status` and
+A machine that was removed joins again only with an invite made after the removal (section 5). Until then `wf device list`, `wf status` and
 the dashboard list it last, as removed, by whom, and how many of its events are void.
 
 `wf members remove <member>` writes the `MemberRemoved` of section 5 in the same three steps, for an
@@ -3073,7 +3131,8 @@ apart. Before it asks, it also says how many blockers move to the owners, and wh
 member because wf does not control it (`stays_open`): the origin, logins shared with them, and what is on their
 machines already. `--json` has `devices`, `ended_sessions`, `blockers_for_owners`, `not_synced` (their
 machines that did not sync), `unreached` (those of others) and `stays_open`. `wf members` and the
-dashboard list a removed member last, with who removed them and when.
+dashboard list a removed member last, with who removed them and when. A key that was replaced is not
+listed as a removed member but with the member it belongs to (`replaced_keys`).
 
 ### Sync
 
@@ -3136,7 +3195,7 @@ dashboard list a removed member last, with who removed them and when.
   it from the log. It checks the signature, that its principal or an owner it knows of signed it, and that its
   own log does not hold that removal as void, and then keeps it in `<wf>/removal`. From then on it
   stops its sessions, starts none and dials nobody by itself; `wf status` there says who removed it,
-  and `wf sync` asks once more. What is on its disk stays. No device dials a removed one. A device that has not heard of the removal
+  and `wf sync` asks once more, or `wf join` with a new invite brings it back. What is on its disk stays. No device dials a removed one. A device that has not heard of the removal
   serves it until it syncs; what it writes meanwhile is void, but it can read on.
 * **The network is off until it is needed.** A daemon starts no endpoint and no gossip for a
   workforce with one device and no open invite; `wf invite` turns it on.
@@ -3235,7 +3294,7 @@ wf work brief | submit | release                            # agents, inside a s
 wf permissions test [--command <cmd>]
 wf sandbox init | check
 wf daemon start | stop | restart | status | log | run
-wf sync [--serve] | invite device | invite member <handle> | join <code> | device list | edit | remove <device> | allowed-signers
+wf sync [--serve] | invite device | invite member <handle> [--replace] | join <code> | device list | edit | remove <device> | allowed-signers
 wf members | members remove <member>                 # remove: an owner
 wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <name>] | fork accept <id> | fork list
 ```

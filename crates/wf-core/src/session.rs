@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::crdt::{Lww, Stamp};
 use crate::id::{CommentId, HashVisitor, SessionId, TaskId};
-use crate::identity::{Actor, AgentId, DeviceKey};
+use crate::identity::{Actor, AgentId, DeviceKey, PrincipalKey};
 use crate::name::ReviewStepName;
 use crate::usage::{ToolTime, Usage};
 
@@ -474,7 +474,11 @@ impl Ended {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub(crate) id: SessionId,
+    /// Its agent, under the key its principal has now.
     pub(crate) agent: AgentId,
+    /// The key of the principal who started it, as they wrote it: what admission and removals go
+    /// by, since a replacement of the key can still arrive.
+    pub(crate) started_as: PrincipalKey,
     pub(crate) task: TaskId,
     pub(crate) role: SessionRole,
     pub(crate) device: DeviceKey,
@@ -500,8 +504,14 @@ impl Session {
         self.id
     }
 
+    /// Its agent, under the key its principal has now.
     pub fn agent(&self) -> &AgentId {
         &self.agent
+    }
+
+    /// Whether `agent` started it, by the key it was started as.
+    pub(crate) fn is_of(&self, agent: &AgentId) -> bool {
+        self.started_as == agent.principal && self.agent.name == agent.name
     }
 
     pub fn task(&self) -> TaskId {

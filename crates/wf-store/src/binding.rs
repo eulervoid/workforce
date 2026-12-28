@@ -12,6 +12,7 @@ use crate::store::EventStore;
 /// How far a device is in joining a workforce with an invite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceBinding {
+    /// It never was, or it was removed.
     NotBound,
     /// Bound by redeeming this invite: a join that may not have finished.
     BoundByInvite,
@@ -32,7 +33,7 @@ pub enum BindError {
 impl<S: EventStore> Replica<S> {
     pub fn binding_of(&self, device: DeviceKey, invite: EventId) -> DeviceBinding {
         let state = self.state();
-        if state.principal_of(&device).is_none() {
+        if state.principal_of(&device).is_none() || state.is_removed(device) {
             return DeviceBinding::NotBound;
         }
         match state.invite(&invite) {
@@ -41,8 +42,9 @@ impl<S: EventStore> Replica<S> {
         }
     }
 
-    /// Writes the events that make `signer` a device of the workforce: the binding with the
-    /// invite, then its profile. A device invite binds it to the principal who signed the invite,
+    /// Writes the events that make `signer` a device of the workforce, also once more after it was
+    /// removed: the binding with the invite, for whoever replaces a principal key the agents of
+    /// that key, then its profile. A device invite binds it to the principal who signed the invite,
     /// by a `DeviceBound`; a member invite to the new member who signed `accepted`, by a
     /// `MemberJoined`. Which one the invite is, the joiner learns only from the log it received,
     /// so it brings `accepted` either way. What is already there is not written again, so a join
@@ -65,7 +67,7 @@ impl<S: EventStore> Replica<S> {
                 Actor::Principal(known.principal),
                 EventBody::DeviceBound(DeviceBound { invite, proof }),
             ),
-            InviteKind::Member { .. } => (
+            InviteKind::Member { .. } | InviteKind::Replacement { .. } => (
                 Actor::Principal(accepted.signer),
                 EventBody::MemberJoined(MemberJoined {
                     invite,
@@ -74,18 +76,28 @@ impl<S: EventStore> Replica<S> {
                 }),
             ),
         };
-        match self.binding_of(signer.key(), invite) {
+        let is_new = match self.binding_of(signer.key(), invite) {
             DeviceBinding::BoundWithoutInvite => return Err(BindError::AlreadyJoined),
-            DeviceBinding::BoundByInvite => {}
+            DeviceBinding::BoundByInvite => false,
             DeviceBinding::NotBound => {
                 self.author(signer, actor.clone(), now_ms, binding)?;
+                true
             }
+        };
+        for agent in (self.state()).agents_to_take_over(invite, actor.principal()) {
+            self.author(
+                signer,
+                actor.clone(),
+                now_ms,
+                EventBody::AgentDefined(agent),
+            )?;
         }
         let has_profile = self
             .state()
             .devices()
             .any(|info| info.device == signer.key() && info.profile.is_some());
-        if !has_profile {
+        // One from before it was removed is not what this join says.
+        if is_new || !has_profile {
             self.author(signer, actor, now_ms, EventBody::DeviceProfile(profile))?;
         }
         Ok(())
@@ -95,7 +107,9 @@ impl<S: EventStore> Replica<S> {
 #[cfg(test)]
 mod tests {
     use wf_core::identity::PrincipalSigner;
-    use wf_core::testing::Fixture;
+    use wf_core::testing::{
+        Fixture, define_agent, member_removal, removal, replacement_invited_by,
+    };
 
     use super::*;
     use crate::RedbStore;
@@ -193,5 +207,59 @@ mod tests {
             Some(fixture.founder.key())
         );
         assert!(state.member(&unused.key()).is_none());
+    }
+
+    #[test]
+    fn a_removed_device_takes_over_the_agents_of_the_key_it_replaces() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let (founder, member) = (&fixture.founder, &fixture.member);
+        let (laptop, device) = (fixture.devices[0].key(), &fixture.member_device);
+        let mut log = vec![fixture.apply_as_member(&mut state, 1_000, define_agent("coder"))];
+        for body in [
+            removal(founder, fixture.workforce(), laptop, device.key()),
+            member_removal(founder, fixture.workforce(), laptop, member.key()),
+        ] {
+            log.push(fixture.apply(&mut state, 0, 1_001, body));
+        }
+        let (body, secret) = replacement_invited_by(&state, founder, member.key(), [6; 32]);
+        let invite = fixture.apply(&mut state, 0, 1_002, body);
+        log.push(invite.clone());
+        let mut replica =
+            Replica::open(RedbStore::in_memory().unwrap(), fixture.workforce()).unwrap();
+        for event in [vec![fixture.genesis.clone()], log].concat() {
+            replica.receive(event).unwrap();
+        }
+
+        let new_key = PrincipalSigner::from_bytes(&[71; 32]).unwrap();
+        let proof = secret
+            .prove(fixture.workforce(), invite.id(), device.key())
+            .unwrap();
+        let accepted = accepted(&fixture, &new_key, invite.id(), device.key());
+        for _ in 0..2 {
+            replica
+                .bind_device(
+                    device,
+                    invite.id(),
+                    proof,
+                    accepted.clone(),
+                    profile(),
+                    2_000,
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            replica.state().principal_of(&device.key()),
+            Some(new_key.key())
+        );
+        let written: Vec<&str> = (replica.store())
+            .feed_since(&device.key(), 0)
+            .unwrap()
+            .iter()
+            .map(|id| replica.store().event(id).unwrap().unwrap())
+            .filter(|event| event.content.actor.principal() == new_key.key())
+            .map(|event| event.content.body.name())
+            .collect();
+        assert_eq!(written, ["MemberJoined", "AgentDefined", "DeviceProfile"]);
     }
 }
