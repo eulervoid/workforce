@@ -592,14 +592,15 @@ pub(crate) mod testing {
         }
     }
 
-    /// An orphaned `/bin/sleep 120`, an Apple program whose environment macOS hides, started by a
-    /// double fork in `directory`. Killed when dropped; one a failed test leaves ends by itself.
+    /// An orphaned `/bin/sleep 120` with `variables`, started by a double fork in `directory`: an
+    /// Apple program, whose environment macOS hides, unless System Integrity Protection is off, as
+    /// on the runners of GitHub. Killed when dropped; one a failed test leaves ends by itself.
     #[cfg(target_os = "macos")]
     pub(crate) struct OrphanedSleep(pub(crate) Pid);
 
     #[cfg(target_os = "macos")]
     impl OrphanedSleep {
-        pub(crate) fn start(directory: &Path) -> Self {
+        pub(crate) fn start(variables: &[(&str, String)], directory: &Path) -> Self {
             let pid_file = directory.join(format!(".{}.pid", rand::random::<u64>()));
             let daemonize = "exit if fork; POSIX::setsid(); exit if fork; \
                 select undef, undef, undef, 0.01 while getppid() != 1; \
@@ -610,6 +611,7 @@ pub(crate) mod testing {
             let status = Command::new("/usr/bin/perl")
                 .args(["-MPOSIX", "-e", daemonize])
                 .arg(&pid_file)
+                .envs(variables.iter().map(|(name, value)| (name, value)))
                 .current_dir(directory)
                 .status()
                 .unwrap();
@@ -756,17 +758,15 @@ mod tests {
         let workforce = WorkforceId::from_bytes([1; 32]);
         let check = data_dir.check_worktree(&workforce);
         std::fs::create_dir_all(&check).unwrap();
-        let left = daemonized(
-            &Mark::DaemonCommands(data_dir.root().to_path_buf()).variables(),
-            root.path(),
-        );
+        let mark = Mark::DaemonCommands(data_dir.root().to_path_buf());
+        let left = daemonized(&mark.variables(), root.path());
         let others = daemonized(
             &Mark::DaemonCommands(other.root().to_path_buf()).variables(),
             root.path(),
         );
         // An Apple program, whose environment is hidden, is found where checks run.
         #[cfg(target_os = "macos")]
-        let hidden = super::testing::OrphanedSleep::start(&check);
+        let hidden = super::testing::OrphanedSleep::start(&mark.variables(), &check);
 
         stop_what_earlier_daemons_left(&data_dir, [workforce]).await;
         assert!(ends(left), "what an earlier daemon left runs on");
@@ -953,11 +953,11 @@ mod tests {
         let (inside, outside) = (root.path().join("sess-ab"), root.path().join("sess-abc"));
         std::fs::create_dir_all(inside.join("src")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        let before = OrphanedSleep::start(&inside);
+        let before = OrphanedSleep::start(&[], &inside);
         tokio::time::sleep(Duration::from_millis(20)).await;
         let owner = owner_from_now(&inside);
-        let orphan = OrphanedSleep::start(&inside.join("src"));
-        let elsewhere = OrphanedSleep::start(&outside);
+        let orphan = OrphanedSleep::start(&owner.mark.variables(), &inside.join("src"));
+        let elsewhere = OrphanedSleep::start(&[], &outside);
         // Its environment is readable: only a mark makes it the owner's.
         let unmarked = daemonized_in(&inside);
 

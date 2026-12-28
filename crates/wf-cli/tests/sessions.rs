@@ -9076,6 +9076,20 @@ fn is_running(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
+/// Whether the environment of `pid`, which a session started, is hidden: macOS hides that of its own
+/// programs unless System Integrity Protection is off, as on the runners of GitHub.
+fn hides_environment(pid: i32) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let shown = std::process::Command::new("/bin/ps")
+        .args(["-Eww", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    assert!(shown.status.success(), "{shown:?}");
+    !String::from_utf8_lossy(&shown.stdout).contains("WF_SESSION=")
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_stops_what_it_left_running_at_its_end_and_not_a_live_sessions() {
     let mut world = World::agents(&[("coder", ""), ("keeper", "")]).await;
@@ -9107,6 +9121,8 @@ async fn a_session_stops_what_it_left_running_at_its_end_and_not_a_live_sessions
     start_session(&world, &item);
     orphans.pid(&world, "inside").await;
     let outside = orphans.pid(&world, "outside").await;
+    // Asked of `kept`, which runs until the end of the test.
+    let hidden = hides_environment(kept);
     world
         .wait("the session to be released", |world| {
             statuses(world)
@@ -9121,13 +9137,12 @@ async fn a_session_stops_what_it_left_running_at_its_end_and_not_a_live_sessions
         })
         .await;
     assert!(is_running(kept), "a live session keeps its orphan");
-    // On Linux every process shows its environment, and the orphan carries the session's mark
-    // wherever it runs; on macOS that of `sleep` is hidden, and it is the session's only where the
-    // session runs.
-    if cfg!(target_os = "macos") {
+    // An orphan that shows its environment carries the session's mark wherever it runs; one that
+    // hides it is the session's only where the session runs.
+    if hidden {
         assert!(
             is_running(outside),
-            "an orphan of an Apple program outside the session's directory runs on"
+            "an orphan with a hidden environment outside the session's directory runs on"
         );
     } else {
         orphans.wait_ended(&world, "outside").await;
