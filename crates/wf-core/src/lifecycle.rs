@@ -821,7 +821,8 @@ impl State {
             | EndReason::Interrupted
             | EndReason::MachineFault(_)
             | EndReason::LeaseExpired
-            | EndReason::Outclaimed => {
+            | EndReason::Outclaimed
+            | EndReason::DeviceRemoved => {
                 let held_by_another = self
                     .holder(item, &SessionRole::Work)
                     .is_some_and(|holder| holder.id() != session.id());

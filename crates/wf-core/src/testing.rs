@@ -1278,7 +1278,14 @@ pub fn golden_state() -> State {
     let refused = fixture.author_as(&state, 0, fork_actor.clone(), 8_005, refused);
     state.replay(&refused).unwrap();
 
-    // The joined device is removed, and creates one of everything before it hears of it.
+    // The joined device is removed while it works on a task, and creates one of everything before
+    // it hears of it.
+    let working = state
+        .builder(joiner.key(), fork_actor.clone(), 8_005)
+        .unwrap()
+        .sign(&joiner, start_session("coder", task))
+        .unwrap();
+    state.receive(working, Trust::Untrusted).unwrap();
     let mut unaware = state.clone();
     let removed = removal(
         &fork_founder,
@@ -1301,6 +1308,7 @@ pub fn golden_state() -> State {
         create("Void work"),
         create_bundle("Void bundle", BundleState::Open),
         start_session("coder", task),
+        target_moved(golden_commit(8), golden_commit(7)),
         define_agent("void"),
         place_hold(HoldScope::Workforce),
         EventBody::InviteCreated(invited),

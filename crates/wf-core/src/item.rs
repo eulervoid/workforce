@@ -220,7 +220,7 @@ use crate::identity::{Actor, DeviceKey, PrincipalKey};
 use crate::name::{Label, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::{BranchName, Policy};
 use crate::refs::Token;
-use crate::session::{CommitId, Session, Verdict};
+use crate::session::{CommitId, EndReason, Session, Verdict};
 
 /// What the fold keeps of a comment. The text stays in the log and is loaded on demand by id;
 /// the fold keeps who wrote it, what it holds up and the tokens found in it.
@@ -484,13 +484,18 @@ impl Item {
     }
 }
 
-/// A move of a task to another state, as the log names it. Whether it counts depends on the moves
-/// before it and on how its session ended ([`Task::settle_state`]).
+/// What may move a task to another state. Whether it counts depends on the moves before it and on
+/// how the sessions of the task ended ([`Task::settle_state`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct StateMove {
-    pub(crate) to: TaskState,
-    /// The session it was made for, or whose verdict it is.
-    pub(crate) by_session: Option<SessionId>,
+pub(crate) enum StateMove {
+    /// An event of the log moves it.
+    Moved {
+        to: TaskState,
+        /// The session it was made for, or whose verdict it is.
+        by_session: Option<SessionId>,
+    },
+    /// A device that worked on it was removed: the task is open again if that left it to nobody.
+    WorkerRemoved,
 }
 
 /// A folded task: the item, and what work on it needs. Registers merge by [`Stamp`], sets are
@@ -704,19 +709,49 @@ impl Task {
     /// - one made after another device took the session over;
     /// - one of a finished or cancelled task: only a principal or the daemon, for no session,
     ///   opens it again.
+    ///
+    /// The removal of a device opens the task if its work was cut short there: the task is active
+    /// and no other work session holds it, or a session that the removal ended had moved it to
+    /// review, and never said what it submits.
     pub(crate) fn settle_state(&mut self, sessions: &BTreeMap<SessionId, Session>) {
         let mut state = self.state.clone();
+        let mut last_moved_by = None;
         // The creation is among them and counts, so nothing before it does.
         for (stamp, moved) in &self.moves {
-            let counts = moved.by_session.is_none_or(|session| {
-                !state.value().is_terminal()
-                    && !sessions
-                        .get(&session)
-                        .is_some_and(|session| session.taken_over_before(*stamp))
-            });
-            if counts {
-                state = Lww::new(moved.to, *stamp);
-            }
+            let (to, by_session) = match *moved {
+                StateMove::Moved { to, by_session } => {
+                    let counts = by_session.is_none_or(|session| {
+                        !state.value().is_terminal()
+                            && !sessions
+                                .get(&session)
+                                .is_some_and(|session| session.taken_over_before(*stamp))
+                    });
+                    if !counts {
+                        continue;
+                    }
+                    (to, by_session)
+                }
+                StateMove::WorkerRemoved => {
+                    let cut_short = match state.value() {
+                        TaskState::Active => !sessions.values().any(|session| {
+                            session.task() == self.id() && session.holds_work_at(*stamp)
+                        }),
+                        TaskState::Review => last_moved_by
+                            .and_then(|session| sessions.get(&session)?.ended())
+                            .is_some_and(|ended| ended.reason == EndReason::DeviceRemoved),
+                        TaskState::Draft
+                        | TaskState::Open
+                        | TaskState::Done
+                        | TaskState::Cancelled => false,
+                    };
+                    if !cut_short {
+                        continue;
+                    }
+                    (TaskState::Open, None)
+                }
+            };
+            state = Lww::new(to, *stamp);
+            last_moved_by = by_session;
         }
         self.state = state;
     }
@@ -756,7 +791,7 @@ impl Task {
             state: Lww::new(created.state, stamp),
             moves: BTreeMap::from([(
                 stamp,
-                StateMove {
+                StateMove::Moved {
                     to: created.state,
                     by_session: None,
                 },

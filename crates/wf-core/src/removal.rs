@@ -542,6 +542,10 @@ impl State {
             .min_by_key(|removal| removal.stamp)
     }
 
+    pub fn is_removed(&self, device: DeviceKey) -> bool {
+        self.removal_of(device).is_some()
+    }
+
     /// The void events of each device that has any: those that a removed device wrote outside the
     /// causal past of its removal, all of a device that joined with an invite of a removed one
     /// after its removal or with a void invite, and what was written as an owner without the role.

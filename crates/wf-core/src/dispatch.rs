@@ -76,8 +76,11 @@ impl State {
     }
 
     /// The agents of the principal of `device` that the device hosts and that the dispatcher
-    /// starts by itself.
+    /// starts by itself: none on a removed one.
     pub fn auto_agents(&self, device: DeviceKey) -> Vec<(AgentId, &AgentDefinition)> {
+        if self.is_removed(device) {
+            return Vec::new();
+        }
         let (Some(principal), Some(profile)) =
             (self.principal_of(&device), self.device_profile(device))
         else {
@@ -101,8 +104,12 @@ impl State {
             .collect()
     }
 
-    /// Whether the device and the agent can take another session. Parked sessions count.
+    /// Whether the device and the agent can take another session. Parked sessions count. A removed
+    /// device takes none.
     pub fn has_free_slot(&self, device: DeviceKey, agent: &AgentId) -> bool {
+        if self.is_removed(device) {
+            return false;
+        }
         let Some(profile) = self.device_profile(device) else {
             return false;
         };
@@ -129,7 +136,7 @@ impl State {
         offered
     }
 
-    /// What each agent `counts` accepts offers on each device that hosts it.
+    /// What each agent `counts` accepts offers on each device that hosts it and was not removed.
     pub(crate) fn offers(
         &self,
         counts: impl Fn(&AgentDefinition) -> bool,
@@ -140,6 +147,7 @@ impl State {
                 self.devices()
                     .filter(move |device| {
                         device.principal == id.principal
+                            && device.removed.is_none()
                             && device
                                 .profile
                                 .is_some_and(|profile| profile.agents.contains_key(&id.name))

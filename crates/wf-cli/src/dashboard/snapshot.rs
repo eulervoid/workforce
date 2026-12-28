@@ -380,7 +380,7 @@ pub enum InView {
     Session {
         info: Box<SessionInfo>,
         /// Once it ended, the session its item went on in: the one that took over its claim
-        /// when it ended `LeaseExpired` or `Outclaimed` ([`State::taken_over_by`]), else the one
+        /// when it ended `LeaseExpired`, `DeviceRemoved` or `Outclaimed` ([`State::taken_over_by`]), else the one
         /// `enter` opens from the item now, when that is another: the live one, else the latest.
         successor: Option<Box<SessionInfo>>,
     },

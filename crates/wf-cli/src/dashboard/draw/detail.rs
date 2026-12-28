@@ -572,7 +572,7 @@ pub(super) fn draw_session(
         let next = NEXT_SESSION.text();
         let right = successor.map(|successor| {
             line.push(Span::raw(match reason {
-                EndReason::LeaseExpired => " · taken over by ",
+                EndReason::LeaseExpired | EndReason::DeviceRemoved => " · taken over by ",
                 EndReason::Outclaimed => " · claimed first by ",
                 EndReason::Submitted
                 | EndReason::Reviewed

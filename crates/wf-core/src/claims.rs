@@ -221,8 +221,8 @@ impl State {
     }
 
     /// For a session that lost its claim, the session that has it instead. For one ended
-    /// `LeaseExpired`, the first of the same task and role that started after the end: the
-    /// takeover's. For one ended `Outclaimed`, the earliest of them that started before it and had
+    /// `LeaseExpired` or `DeviceRemoved`, the first of the same task and role that started after
+    /// the end: the takeover's. For one ended `Outclaimed`, the earliest of them that started before it and had
     /// not ended by then: the holder. `None` for a live session, for the other ends, and while the
     /// session that has it has not arrived.
     pub fn taken_over_by(&self, session: &Session) -> Option<&Session> {
@@ -231,7 +231,7 @@ impl State {
             .sessions_of(session.task())
             .filter(|other| other.role == session.role && other.id() != session.id());
         match ended.reason {
-            EndReason::LeaseExpired => rivals
+            EndReason::LeaseExpired | EndReason::DeviceRemoved => rivals
                 .filter(|other| other.started() > ended.stamp)
                 .min_by_key(|other| other.started()),
             EndReason::Outclaimed => rivals

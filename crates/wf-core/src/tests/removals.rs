@@ -1,11 +1,13 @@
 //! The removal of a device, and what is void because of it (SPEC §5 and §6).
 
+use crate::claims::Presence;
 use crate::event::{Change, Event, EventBody, HoldLifted, InviteCreated, InviteKind};
 use crate::hold::HoldScope;
 use crate::id::{CommentId, EventId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, DeviceKey, DeviceSigner, InviteSigner, PrincipalSigner, Signed};
 use crate::invite::JoinRefusal;
-use crate::session::EndReason;
+use crate::item::{TaskEntry, TaskState};
+use crate::session::{CommitId, EndReason, SessionRole};
 use crate::state::{Disposition, State, Trust};
 use crate::testing::*;
 use crate::validate::{Invalid, PolicyViolation};
@@ -684,4 +686,261 @@ fn a_fork_takes_in_nothing_that_was_void_in_its_parent() {
     other_order.applies(&late);
     assert_eq!(fork.titles(), ["seen"]);
     assert_eq!(fork.state, other_order.state);
+}
+
+fn commit(byte: u8) -> CommitId {
+    CommitId::Git(format!("{byte:02x}").repeat(20).parse().unwrap())
+}
+
+fn state_of(peer: &Peer, task: TaskId) -> TaskState {
+    match peer.state.task(task) {
+        Some(TaskEntry::Live(live)) => live.state(),
+        entry => panic!("a live task, not {entry:?}"),
+    }
+}
+
+/// `coder` works on a task on `device`, as its daemon writes it.
+fn at_work(peer: &mut Peer, fixture: &Fixture, device: usize, task: TaskId, now_ms: u64) -> Event {
+    let signer = &fixture.devices[device];
+    let started = peer.write(
+        signer,
+        &fixture.founder,
+        now_ms,
+        start_session("coder", task),
+    );
+    let active = moved_by(task, TaskState::Active, started.id().into());
+    peer.write(signer, &fixture.founder, now_ms + 1, active);
+    started
+}
+
+/// A workforce with the agent `coder` and a task.
+fn with_task(fixture: &Fixture) -> (Peer, TaskId) {
+    let mut peer = Peer::new(fixture);
+    let keeper = &fixture.devices[0];
+    peer.write(keeper, &fixture.founder, 2_000, define_agent("coder"));
+    let task = peer.write(keeper, &fixture.founder, 2_001, create("work"));
+    (peer, task.id().into())
+}
+
+#[test]
+fn the_removal_ends_the_sessions_of_the_device_and_opens_what_it_worked_on() {
+    let fixture = Fixture::new(2);
+    let [keeper, lost] = &fixture.devices[..] else {
+        unreachable!()
+    };
+    let founder = &fixture.founder;
+    let (mut here, task) = with_task(&fixture);
+    let session = at_work(&mut here, &fixture, 1, task, 2_010).id().into();
+    let mut there = here.clone();
+    here.write(keeper, founder, 3_000, fixture.remove_device(0, lost.key()));
+
+    let ended = |peer: &Peer| peer.state.session(session).unwrap().ended().unwrap().reason;
+    assert_eq!(ended(&here), EndReason::DeviceRemoved);
+    assert_eq!(state_of(&here, task), TaskState::Open);
+    assert!(here.state.holder(task, &SessionRole::Work).is_none());
+
+    // What the device says of the session later is void, also when it said so before the removal.
+    let submitted = moved_by(task, TaskState::Review, session);
+    there.write(lost, founder, 2_500, submitted);
+    there.write(lost, founder, 2_501, submit_session(session, commit(1)));
+    let before = here.clone();
+    here.sync(&there);
+    there.sync(&before);
+    assert_eq!(here.state, there.state);
+    assert_eq!(ended(&here), EndReason::DeviceRemoved);
+    assert_eq!(state_of(&here, task), TaskState::Open);
+
+    // The next session takes the task as any other, and is what took it over.
+    let next = at_work(&mut here, &fixture, 0, task, 3_010).id().into();
+    assert_eq!(state_of(&here, task), TaskState::Active);
+    let session = here.state.session(session).unwrap();
+    let after = here.state.taken_over_by(session).unwrap();
+    assert_eq!(after.id(), next);
+}
+
+#[test]
+fn work_that_the_removed_device_had_submitted_stays_in_review() {
+    let fixture = Fixture::new(2);
+    let [keeper, lost] = &fixture.devices[..] else {
+        unreachable!()
+    };
+    let founder = &fixture.founder;
+    let (mut peer, task) = with_task(&fixture);
+    let session = at_work(&mut peer, &fixture, 1, task, 2_010).id().into();
+    let submitted = moved_by(task, TaskState::Review, session);
+    peer.write(lost, founder, 2_020, submitted);
+    let mut cut_short = peer.clone();
+    peer.write(lost, founder, 2_021, submit_session(session, commit(1)));
+    for peer in [&mut peer, &mut cut_short] {
+        peer.write(keeper, founder, 3_000, fixture.remove_device(0, lost.key()));
+    }
+    let session_of = |peer: &Peer| peer.state.session(session).unwrap().ended().unwrap().reason;
+    assert_eq!(state_of(&peer, task), TaskState::Review);
+    assert_eq!(session_of(&peer), EndReason::Submitted);
+    // The removal had seen the move and not what was submitted: there is nothing to review.
+    assert_eq!(state_of(&cut_short, task), TaskState::Open);
+    assert_eq!(session_of(&cut_short), EndReason::DeviceRemoved);
+}
+
+#[test]
+fn a_task_that_another_device_works_on_meanwhile_stays_active() {
+    let fixture = Fixture::new(3);
+    let [keeper, lost, _] = &fixture.devices[..] else {
+        unreachable!()
+    };
+    let founder = &fixture.founder;
+    let (mut here, task) = with_task(&fixture);
+    let first: SessionId = at_work(&mut here, &fixture, 1, task, 2_010).id().into();
+    // A third device started on it too, before it heard of the first session or of the removal.
+    let mut third = here.clone();
+    let second = at_work(&mut third, &fixture, 2, task, 2_020);
+    here.write(keeper, founder, 3_000, fixture.remove_device(0, lost.key()));
+    assert_eq!(state_of(&here, task), TaskState::Open);
+    let mut outclaimed = third.clone();
+    here.sync(&third);
+    assert_eq!(state_of(&here, task), TaskState::Active);
+    let holder = here.state.holder(task, &SessionRole::Work).unwrap();
+    assert_eq!(SessionId::from(second.id()), holder.id());
+    assert_ne!(first, holder.id());
+
+    // Had it given way to the first session before it heard of the removal, the task is open.
+    let gave_way = end_session(second.id().into(), EndReason::Outclaimed);
+    outclaimed.write(&fixture.devices[2], founder, 3_500, gave_way);
+    here.sync(&outclaimed);
+    assert_eq!(state_of(&here, task), TaskState::Open);
+}
+
+#[test]
+fn no_event_ends_a_session_as_that_of_a_removed_device() {
+    let fixture = Fixture::new(1);
+    let (mut peer, task) = with_task(&fixture);
+    let session = at_work(&mut peer, &fixture, 0, task, 2_010).id().into();
+    let ended = end_session(session, EndReason::DeviceRemoved);
+    let event = fixture.author(&peer.state, 0, 2_020, ended);
+    assert_eq!(
+        peer.receive(&event),
+        Err(Invalid::EndedByNoRemoval(session))
+    );
+}
+
+#[test]
+fn the_claim_of_a_removed_device_on_a_merge_is_free() {
+    let fixture = Fixture::new(2);
+    let [keeper, lost] = &fixture.devices[..] else {
+        unreachable!()
+    };
+    let founder = &fixture.founder;
+    let (mut peer, task) = with_task(&fixture);
+    peer.write(lost, founder, 2_010, merge_claimed(task, commit(1)));
+    let presence = Presence::new(2_010, [(lost.key(), 2_010)]);
+    let holder = |peer: &Peer| {
+        let (here, now_ms) = (keeper.key(), 2_020);
+        (peer.state)
+            .merge_holder(task, commit(1), here, &presence, now_ms)
+            .map(|claim| claim.device)
+    };
+    assert_eq!(holder(&peer), Some(lost.key()));
+    peer.write(keeper, founder, 2_015, fixture.remove_device(0, lost.key()));
+    assert_eq!(holder(&peer), None);
+    assert!(!peer.state.may_merge(lost.key()));
+}
+
+/// The removed device merged after the others last heard from it, and a third device, which did
+/// not know of the removal, merged on top of that.
+#[test]
+fn a_void_merge_is_off_the_chain_and_so_is_what_was_built_on_it() {
+    let fixture = Fixture::new(3);
+    let [keeper, lost, third] = &fixture.devices[..] else {
+        unreachable!()
+    };
+    let founder = &fixture.founder;
+    let (mut here, task) = with_task(&fixture);
+    let other: TaskId = here
+        .write(keeper, founder, 2_002, create("other"))
+        .id()
+        .into();
+    for task in [task, other] {
+        here.write(keeper, founder, 2_003, moved(task, TaskState::Review));
+    }
+    here.write(keeper, founder, 2_004, target_moved(commit(1), commit(0)));
+    let mut there = here.clone();
+    let merge = merged_onto(task, commit(8), commit(2), commit(1));
+    there.write(lost, founder, 2_010, merge);
+    there.write(lost, founder, 2_011, moved(task, TaskState::Done));
+    let on_top = merged_onto(other, commit(9), commit(3), commit(2));
+    there.write(third, founder, 2_020, on_top);
+    there.write(third, founder, 2_021, moved(other, TaskState::Done));
+    assert_eq!(there.state.target_commit(&main_branch()), Some(commit(3)));
+
+    here.write(keeper, founder, 3_000, fixture.remove_device(0, lost.key()));
+    here.sync(&there);
+    assert_eq!(here.state.target_commit(&main_branch()), Some(commit(1)));
+    assert_eq!(state_of(&here, task), TaskState::Review);
+    let Some(TaskEntry::Live(live)) = here.state.task(task) else {
+        unreachable!()
+    };
+    assert_eq!(live.all_merges().count(), 0);
+    // A repository that is still at either merge was moved there by the log, not by a push.
+    let mut been_at: Vec<CommitId> = (here.state.target_moves(&main_branch()))
+        .map(|step| step.commit)
+        .collect();
+    been_at.sort();
+    assert_eq!(been_at, [commit(1), commit(2), commit(3)]);
+    // The one on top lost its fork, and its own device sends it back.
+    let presence = Presence::new(3_000, []);
+    assert_eq!(
+        here.state.lost_merges(third.key(), &presence, 3_001),
+        [other]
+    );
+    assert!(
+        here.state
+            .lost_merges(keeper.key(), &presence, 3_001)
+            .is_empty()
+    );
+    assert!(here.state.lost_pushes(founder.key()).is_empty());
+}
+
+#[test]
+fn without_another_move_the_target_is_where_the_void_merge_found_it() {
+    let fixture = Fixture::new(2);
+    let [keeper, lost] = &fixture.devices[..] else {
+        unreachable!()
+    };
+    let founder = &fixture.founder;
+    let (mut here, task) = with_task(&fixture);
+    let mut there = here.clone();
+    let merge = merged_onto(task, commit(8), commit(2), commit(1));
+    there.write(lost, founder, 2_010, merge);
+    let next = merged_onto(task, commit(9), commit(3), commit(2));
+    there.write(lost, founder, 2_011, next);
+    here.write(keeper, founder, 3_000, fixture.remove_device(0, lost.key()));
+    here.sync(&there);
+    assert_eq!(here.state.target_commit(&main_branch()), Some(commit(1)));
+    assert!(here.state.target_tip(&main_branch()).is_none());
+    let merge = merged_onto(task, commit(8), commit(4), commit(1));
+    here.write(keeper, founder, 3_010, merge);
+    assert_eq!(here.state.target_commit(&main_branch()), Some(commit(4)));
+}
+
+/// A merge of the device that counts lost its fork: any device sends the task back at once.
+#[test]
+fn a_lost_merge_of_a_removed_device_is_sent_back_by_any_other() {
+    let fixture = Fixture::new(2);
+    let [keeper, lost] = &fixture.devices[..] else {
+        unreachable!()
+    };
+    let founder = &fixture.founder;
+    let (mut here, task) = with_task(&fixture);
+    here.write(keeper, founder, 2_004, target_moved(commit(1), commit(0)));
+    let mut there = here.clone();
+    here.write(keeper, founder, 2_005, target_moved(commit(2), commit(1)));
+    let merge = merged_onto(task, commit(8), commit(3), commit(1));
+    there.write(lost, founder, 2_010, merge);
+    there.write(lost, founder, 2_011, moved(task, TaskState::Done));
+    here.sync(&there);
+    let presence = Presence::new(2_010, [(lost.key(), 2_010)]);
+    let sent_back = |peer: &Peer| peer.state.lost_merges(keeper.key(), &presence, 2_020);
+    assert!(sent_back(&here).is_empty());
+    here.write(keeper, founder, 2_015, fixture.remove_device(0, lost.key()));
+    assert_eq!(sent_back(&here), [task]);
 }

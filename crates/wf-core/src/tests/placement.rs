@@ -588,3 +588,25 @@ fn a_workforce_hold_starts_nothing_in_any_role_and_a_device_hold_nothing_on_that
     scene.apply(1, lift_hold(&on_device));
     assert_eq!(devices(&scene, task, &SessionRole::Work), all);
 }
+
+#[test]
+fn a_removed_device_is_placed_nothing_and_no_other_waits_for_it() {
+    let mut scene = Scene::new();
+    let item: TaskId = scene.apply(0, create("work")).id().into();
+    scene.interrupted_on(1, item);
+    assert_eq!(scene.ranked(item, &SessionRole::Work)[0], scene.device(1));
+    let removal = scene.fixture.remove_device(0, scene.device(1));
+    scene.apply(0, removal);
+
+    let ranked = scene.placement(0).ranked(item, &SessionRole::Work).to_vec();
+    assert_eq!(ranked.len(), 2);
+    assert!(!ranked.contains(&scene.device(1)));
+    // Nor does the removed device offer itself anything, once it knows.
+    let there = scene.placement(1);
+    assert!(
+        !there
+            .ranked(item, &SessionRole::Work)
+            .contains(&scene.device(1))
+    );
+    assert!(scene.state.auto_agents(scene.device(1)).is_empty());
+}
