@@ -129,7 +129,12 @@ impl State {
             let mut members = BTreeMap::new();
             let mut devices = BTreeMap::new();
             let mut aliases = BTreeMap::new();
-            let genesis_binding = |principal| Binding { principal, stamp };
+            let genesis_binding = |principal| Binding {
+                principal,
+                stamp,
+                again: false,
+                after: BTreeSet::new(),
+            };
             let seeds = std::iter::once((&genesis.founder, Role::Founder))
                 .chain(genesis.members.iter().map(|seed| (seed, Role::Member)));
             for (seed, role) in seeds {
@@ -204,13 +209,13 @@ impl State {
                 workforce.void.bundles.insert(id.into());
             }
             EventBody::SessionStarted(started) => {
-                let session = workforce.started_session(started, content, stamp);
+                let session = workforce.started_session(started, content, principal, stamp);
                 workforce.void.sessions.insert(session.id, session);
             }
             EventBody::AgentDefined(crate::event::AgentDefined { name, .. })
             | EventBody::AgentRemoved(crate::event::AgentRemoved { name }) => {
                 let agent = AgentId {
-                    principal: workforce.canonical(&principal),
+                    principal: workforce.key_here(&principal),
                     name: name.clone(),
                 };
                 workforce.void.agents.insert(agent);
@@ -220,13 +225,14 @@ impl State {
                 workforce.void.invites.insert(id, invite);
             }
             EventBody::DeviceBound(_) => {
-                let binding = Binding { principal, stamp };
+                let binding = self.index.binding(content.author, stamp);
                 workforce.void.bind(content.author, binding);
             }
-            EventBody::MemberJoined(_) => {
+            EventBody::MemberJoined(joined) => {
+                workforce.void.invite_of_member.insert(id, joined.invite);
                 let joins = workforce.void.members.entry(principal).or_default();
                 joins.insert(id);
-                let binding = Binding { principal, stamp };
+                let binding = self.index.binding(content.author, stamp);
                 workforce.void.bind(content.author, binding);
             }
             EventBody::HoldPlaced(placed) => {
@@ -348,9 +354,13 @@ impl State {
 
     fn fold_body(&mut self, event: &Event, id: EventId, stamp: Stamp, origin: Origin) {
         let content = &event.content;
+        let principal = self.canonical(&content.actor.principal());
         let Some(workforce) = self.workforce.as_mut() else {
             return;
         };
+        // An agent stays with the key that defined it, which admission goes by: whoever replaces
+        // the key defines it again as they join.
+        let agent_owner = workforce.key_here(&content.actor.principal());
         if origin == Origin::History
             && matches!(
                 content.body,
@@ -388,6 +398,8 @@ impl State {
         {
             return;
         }
+        // Under the key that whoever wrote it has now.
+        let actor = content.actor.with_principal(principal);
         match &content.body {
             EventBody::Genesis(_) | EventBody::Unknown { .. } => {}
             EventBody::ForkAnnounced(signed) => {
@@ -419,7 +431,7 @@ impl State {
                 if let Some(member) = workforce.members.get_mut(&removed) {
                     member.devices.clear();
                 }
-                workforce.end_sessions(stamp, |session| session.agent.principal == removed);
+                workforce.end_sessions(stamp, |session| session.started_as == removed);
             }
             EventBody::OwnerAdded(crate::identity::Signed {
                 statement: crate::event::OwnerAdded { principal, .. },
@@ -442,23 +454,22 @@ impl State {
                     return;
                 };
                 invite.redeemed_by.insert(content.author);
-                let principal = invite.principal;
-                workforce.bind(content.author, Binding { principal, stamp });
+                workforce.bind(content.author, self.index.binding(content.author, stamp));
             }
             EventBody::MemberJoined(joined) => {
                 let Some(invite) = workforce.invites.get_mut(&joined.invite) else {
                     return;
                 };
-                let InviteKind::Member { handle } = &invite.kind else {
+                invite.redeemed_by.insert(content.author);
+                let Some(handle) = workforce.handle_by(&joined.invite).cloned() else {
                     return;
                 };
-                invite.redeemed_by.insert(content.author);
                 let principal = joined.accepted.signer;
                 let member = workforce
                     .members
                     .entry(principal)
                     .or_insert_with(|| Member {
-                        handle: handle.clone(),
+                        handle,
                         role: Role::Member,
                         devices: BTreeSet::new(),
                         joined: Joined::Invite(BTreeMap::new()),
@@ -466,14 +477,9 @@ impl State {
                 // Admission refuses a member of the genesis.
                 if let Joined::Invite(joins) = &mut member.joined {
                     joins.insert(stamp, joined.invite);
-                    if joins
-                        .first_key_value()
-                        .is_some_and(|(first, _)| *first == stamp)
-                    {
-                        member.handle = handle.clone();
-                    }
                 }
-                workforce.bind(content.author, Binding { principal, stamp });
+                workforce.settle_handle(principal);
+                workforce.bind(content.author, self.index.binding(content.author, stamp));
             }
             EventBody::DeviceProfile(profile) => {
                 match workforce.profiles.get_mut(&content.author) {
@@ -494,13 +500,10 @@ impl State {
                 workforce.name.set(signed.statement.name.clone(), stamp);
             }
             EventBody::AgentDefined(_) | EventBody::AgentRemoved(_)
-                if origin == Origin::History
-                    && !workforce
-                        .members
-                        .contains_key(&workforce.canonical(&content.actor.principal())) => {}
+                if origin == Origin::History && !workforce.members.contains_key(&agent_owner) => {}
             EventBody::AgentDefined(defined) => {
                 let agent = AgentId {
-                    principal: workforce.canonical(&content.actor.principal()),
+                    principal: agent_owner,
                     name: defined.name.clone(),
                 };
                 let definition = AgentDefinition {
@@ -524,7 +527,7 @@ impl State {
             }
             EventBody::AgentRemoved(removed) => {
                 let agent = AgentId {
-                    principal: workforce.canonical(&content.actor.principal()),
+                    principal: agent_owner,
                     name: removed.name.clone(),
                 };
                 match workforce.agents.get_mut(&agent) {
@@ -537,7 +540,7 @@ impl State {
                 }
             }
             EventBody::SessionStarted(started) => {
-                let session = workforce.started_session(started, content, stamp);
+                let session = workforce.started_session(started, content, actor.principal(), stamp);
                 workforce
                     .sessions_by_item
                     .entry(started.task)
@@ -581,7 +584,7 @@ impl State {
             }
             EventBody::Reviewed(review) => {
                 if let Some(item) = workforce.tasks.get_mut(&review.task) {
-                    item.item.touch(stamp, &content.actor);
+                    item.item.touch(stamp, &actor);
                     // Requesting changes sends the work back: the item is open for the next
                     // session, in the same event. Whether the type still uses `open` is not
                     // asked: a concurrent policy change must not decide the outcome. A request
@@ -590,7 +593,7 @@ impl State {
                     if review.verdict == Verdict::RequestChanges
                         && review.round_limit_reached.is_none()
                     {
-                        let by_session = match &content.actor {
+                        let by_session = match &actor {
                             Actor::Agent { session, .. } => Some(*session),
                             Actor::Principal(_) | Actor::Daemon(_) => None,
                         };
@@ -608,7 +611,7 @@ impl State {
                         Review {
                             commit: review.commit,
                             verdict: review.verdict,
-                            by: content.actor.clone(),
+                            by: actor.clone(),
                             round_limit_reached: review.round_limit_reached,
                             stamp,
                         },
@@ -617,7 +620,7 @@ impl State {
             }
             EventBody::Merged(merged) => {
                 if let Some(item) = workforce.tasks.get_mut(&merged.task) {
-                    item.item.touch(stamp, &content.actor);
+                    item.item.touch(stamp, &actor);
                     item.merges.insert(
                         id,
                         Merge {
@@ -673,23 +676,22 @@ impl State {
                 let mut created = created.clone();
                 created.bundle = created.bundle.filter(|id| workforce.has_bundle(id));
                 created.depends_on.retain(|id| workforce.has_task(id));
-                workforce.tasks.insert(
-                    task,
-                    Task::new(task, content.actor.clone(), stamp, &created),
-                );
+                workforce
+                    .tasks
+                    .insert(task, Task::new(task, actor.clone(), stamp, &created));
             }
             EventBody::TaskEdited(edited) => {
                 let bundles = &workforce.bundles;
                 if let Some(item) = workforce.tasks.get_mut(&edited.task) {
-                    item.item.touch(stamp, &content.actor);
+                    item.item.touch(stamp, &actor);
                     for change in &edited.changes {
-                        apply_change(item, change, stamp, &content.actor, bundles);
+                        apply_change(item, change, stamp, &actor, bundles);
                     }
                 }
             }
             EventBody::TaskMoved(moved) => {
                 if let Some(item) = workforce.tasks.get_mut(&moved.task) {
-                    item.item.touch(stamp, &content.actor);
+                    item.item.touch(stamp, &actor);
                     item.record_move(
                         StateMove::Moved {
                             to: moved.to,
@@ -710,40 +712,39 @@ impl State {
                     return;
                 }
                 if let Some(item) = workforce.tasks.get_mut(item) {
-                    item.item.touch(stamp, &content.actor);
+                    item.item.touch(stamp, &actor);
                     item.depends_on.apply(depends_on, stamp);
                 }
             }
             EventBody::ItemArchived(reference) => {
                 if let Some(item) = workforce.item_mut(reference.item) {
-                    item.touch(stamp, &content.actor);
+                    item.touch(stamp, &actor);
                     item.archived.set(Some(content.hlc), stamp);
                 }
             }
             EventBody::ItemUnarchived(reference) => {
                 if let Some(item) = workforce.item_mut(reference.item) {
-                    item.touch(stamp, &content.actor);
+                    item.touch(stamp, &actor);
                     item.archived.set(None, stamp);
                 }
             }
             EventBody::BundleCreated(created) => {
                 let bundle = BundleId::from(id);
-                workforce.bundles.insert(
-                    bundle,
-                    Bundle::new(bundle, content.actor.clone(), stamp, created),
-                );
+                workforce
+                    .bundles
+                    .insert(bundle, Bundle::new(bundle, actor.clone(), stamp, created));
             }
             EventBody::BundleEdited(edited) => {
                 if let Some(bundle) = workforce.bundles.get_mut(&edited.bundle) {
-                    bundle.item.touch(stamp, &content.actor);
+                    bundle.item.touch(stamp, &actor);
                     for change in &edited.changes {
-                        apply_bundle_change(bundle, change, stamp, &content.actor);
+                        apply_bundle_change(bundle, change, stamp, &actor);
                     }
                 }
             }
             EventBody::BundleMoved(moved) => {
                 if let Some(bundle) = workforce.bundles.get_mut(&moved.bundle) {
-                    bundle.item.touch(stamp, &content.actor);
+                    bundle.item.touch(stamp, &actor);
                     bundle.state.set(moved.to, stamp);
                 }
             }
@@ -754,7 +755,7 @@ impl State {
                         id,
                         scope: placed.scope,
                         note: placed.note.clone(),
-                        by: workforce.canonical(&content.actor.principal()),
+                        by: actor.principal(),
                         placed: content.hlc,
                     },
                 );
@@ -765,7 +766,7 @@ impl State {
             EventBody::MentionsRead(read) => {
                 // Only a principal is mentioned in the inbox; what an agent or a daemon writes
                 // here counts for nothing.
-                if let Actor::Principal(principal) = content.actor
+                if let Actor::Principal(principal) = actor
                     && let Some(item) = workforce.item_mut(read.item)
                     && let Some(comment) = item.comments.get(&read.up_to)
                 {
@@ -775,26 +776,26 @@ impl State {
             }
             EventBody::DraftRead(read) => {
                 // Admission refuses one that no principal wrote.
-                if let Actor::Principal(principal) = content.actor
+                if let Actor::Principal(principal) = actor
                     && let Some(item) = workforce.item_mut(read.item)
                 {
                     item.draft_read.insert(principal);
                 }
             }
             EventBody::Commented(comment) => {
-                if let (Some(head), Actor::Agent { session, .. }) = (comment.head, &content.actor)
+                if let (Some(head), Actor::Agent { session, .. }) = (comment.head, &actor)
                     && let Some(session) = workforce.sessions.get_mut(session)
                 {
                     session.name_head(head, stamp);
                 }
                 if let Some(item) = workforce.item_mut(comment.item) {
-                    item.touch(stamp, &content.actor);
+                    item.touch(stamp, &actor);
                     let by = CommentId::from(id);
                     item.comments.insert(
                         by,
                         Comment {
                             kind: comment.kind,
-                            by: content.actor.clone(),
+                            by: actor.clone(),
                             at: content.hlc,
                             step: comment.step,
                             tokens: refs::parse(&comment.text),
@@ -841,14 +842,16 @@ impl Workforce {
         &self,
         started: &SessionStarted,
         content: &EventContent,
+        principal: PrincipalKey,
         stamp: Stamp,
     ) -> Session {
         Session {
             id: SessionId::from(stamp.id),
             agent: AgentId {
-                principal: self.canonical(&content.actor.principal()),
+                principal,
                 name: started.agent.clone(),
             },
+            started_as: content.actor.principal(),
             task: started.task,
             role: started.role.clone(),
             device: content.author,
@@ -860,21 +863,48 @@ impl Workforce {
         }
     }
 
-    /// Binds `device` to the principal of `binding`, unless an earlier binding bound it already.
-    fn bind(&mut self, device: DeviceKey, binding: Binding) {
-        let earlier = self
-            .devices
-            .get(&device)
-            .is_none_or(|existing| binding.stamp < existing.stamp);
-        if !earlier {
+    /// Gives `principal` the handle of their first join, and those who replaced their key too: a
+    /// join can arrive that is earlier than those before it.
+    fn settle_handle(&mut self, principal: PrincipalKey) {
+        let first_invite = |member: &Member| match &member.joined {
+            Joined::Invite(joins) => joins.first_key_value().map(|(_, invite)| *invite),
+            Joined::Genesis => None,
+        };
+        let handle = (self.members.get(&principal))
+            .and_then(first_invite)
+            .and_then(|invite| self.handle_by(&invite).cloned());
+        let (Some(handle), Some(member)) = (handle, self.members.get_mut(&principal)) else {
+            return;
+        };
+        if member.handle == handle {
             return;
         }
+        member.handle = handle;
+        let replacing: Vec<PrincipalKey> = (self.members.iter())
+            .filter(|(_, member)| {
+                (first_invite(member))
+                    .and_then(|invite| self.invites.get(&invite))
+                    .is_some_and(|invite| invite.kind == InviteKind::Replacement { principal })
+            })
+            .map(|(replacing, _)| *replacing)
+            .collect();
+        for replacing in replacing {
+            self.settle_handle(replacing);
+        }
+    }
+
+    /// Binds `device` to the principal of `binding`, unless the binding it has wins over this one.
+    fn bind(&mut self, device: DeviceKey, binding: Binding) {
+        if (self.devices.get(&device)).is_some_and(|existing| !binding.wins_over(existing)) {
+            return;
+        }
+        let principal = binding.principal;
         if let Some(previous) = self.devices.insert(device, binding)
             && let Some(member) = self.members.get_mut(&previous.principal)
         {
             member.devices.remove(&device);
         }
-        if let Some(member) = self.members.get_mut(&binding.principal) {
+        if let Some(member) = self.members.get_mut(&principal) {
             member.devices.insert(device);
         }
     }
@@ -936,8 +966,8 @@ impl Workforce {
 /// The handle each principal had in `history`, which is in the order of its stamps: from the genesis
 /// that seeded them, or from the invite of their first join.
 fn handles_given_in(history: &[(Stamp, Event)]) -> BTreeMap<PrincipalKey, Handle> {
-    let mut invited: BTreeMap<EventId, &Handle> = BTreeMap::new();
-    let mut handles = BTreeMap::new();
+    let mut invited: BTreeMap<EventId, Handle> = BTreeMap::new();
+    let mut handles: BTreeMap<PrincipalKey, Handle> = BTreeMap::new();
     for (stamp, event) in history {
         if let EventBody::Genesis(signed) = &event.content.body {
             let genesis = &signed.statement;
@@ -947,15 +977,19 @@ fn handles_given_in(history: &[(Stamp, Event)]) -> BTreeMap<PrincipalKey, Handle
                 }
             }
         } else if let EventBody::InviteCreated(signed) = &event.content.body
-            && let InviteKind::Member { handle } = &signed.statement.kind
+            && let Some(handle) = match &signed.statement.kind {
+                InviteKind::Device => None,
+                InviteKind::Member { handle } => Some(handle),
+                InviteKind::Replacement { principal } => handles.get(principal),
+            }
         {
-            invited.insert(stamp.id, handle);
+            invited.insert(stamp.id, handle.clone());
         } else if let EventBody::MemberJoined(joined) = &event.content.body
             && let Some(handle) = invited.get(&joined.invite)
         {
             handles
                 .entry(joined.accepted.signer)
-                .or_insert_with(|| (*handle).clone());
+                .or_insert_with(|| handle.clone());
         }
     }
     handles

@@ -55,7 +55,9 @@ pub enum JoinRefusal {
         "the invite was withdrawn: the device or the member that made it was removed, or who made it is no longer an owner"
     )]
     Withdrawn,
-    #[error("this device was removed from the workforce, which it cannot join again")]
+    #[error(
+        "this device was removed from the workforce after the invite was made: it takes a new one"
+    )]
     Removed,
 }
 
@@ -193,7 +195,7 @@ impl State {
         if now_ms >= known.expires_ms {
             return Err(JoinRefusal::Expired);
         }
-        if self.is_removed(device) {
+        if !self.lets_in(*invite, device) {
             return Err(JoinRefusal::Removed);
         }
         // The device that redeemed the invite may ask again: its join may not have finished.

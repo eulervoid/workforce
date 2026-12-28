@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use data_encoding::HEXLOWER;
 use wf_core::id::{SessionId, WorkforceId};
-use wf_core::identity::{DeviceSigner, PrincipalSigner};
+use wf_core::identity::{DeviceSigner, PrincipalKey, PrincipalSigner};
 use wf_core::remedy::Remedy;
 use wf_harness::KnownHarness;
 
@@ -321,6 +321,58 @@ impl DataDir {
         }
         write_secret(&path, &signer.to_bytes())
     }
+
+    /// The principal key that a machine makes to join a workforce it was in before, kept apart
+    /// until it is known whether the join needs it.
+    fn joining_principal_key(&self, id: &WorkforceId) -> PathBuf {
+        self.keys().join(format!("{id}.joining.key"))
+    }
+
+    /// The key of a join that did not finish yet ([`DataDir::store_joining_principal`]).
+    pub fn joining_principal(
+        &self,
+        id: &WorkforceId,
+    ) -> Result<Option<PrincipalSigner>, DataDirError> {
+        Ok(read_secret(&self.joining_principal_key(id))?
+            .map(|secret| PrincipalSigner::from_bytes(&secret).expect("32 bytes")))
+    }
+
+    pub fn store_joining_principal(
+        &self,
+        id: &WorkforceId,
+        signer: &PrincipalSigner,
+    ) -> Result<(), DataDirError> {
+        write_secret(&self.joining_principal_key(id), &signer.to_bytes())
+    }
+
+    /// Ends a join as `principal`: the principal key that is kept from then on is theirs, or none.
+    /// One of somebody else is not deleted but set aside, as this may be its only copy.
+    pub fn settle_joining_principal(
+        &self,
+        id: &WorkforceId,
+        principal: PrincipalKey,
+    ) -> Result<(), DataDirError> {
+        let path = self.principal_key(id);
+        if let Some(kept) = self.principal(id)?.map(|signer| signer.key())
+            && kept != principal
+        {
+            let aside = self.keys().join(format!("{id}.{}.key", kept.fmt_short()));
+            std::fs::rename(&path, aside).map_err(|source| DataDirError::Io {
+                path: path.clone(),
+                source,
+            })?;
+        }
+        let joining = self.joining_principal_key(id);
+        let ended = match self.joining_principal(id)? {
+            Some(signer) if signer.key() == principal => std::fs::rename(&joining, &path),
+            Some(_) => std::fs::remove_file(&joining),
+            None => Ok(()),
+        };
+        ended.map_err(|source| DataDirError::Io {
+            path: joining,
+            source,
+        })
+    }
 }
 
 /// The file of the store in the directory of a workforce.
@@ -418,6 +470,7 @@ mod tests {
             data.device_ssh_key(),
             data.principal_token(),
             data.principal_key(&id),
+            data.joining_principal_key(&id),
         ] {
             assert!(
                 secrets.iter().any(|secret| covers(secret, &path)),
@@ -443,6 +496,41 @@ mod tests {
         assert_eq!(data.device_or_create().unwrap().key(), created.key());
         assert_eq!(mode(&data.device_key()), 0o600);
         assert_eq!(mode(&data.keys()), 0o700);
+    }
+
+    #[test]
+    fn a_join_as_somebody_else_sets_the_principal_key_that_was_kept_aside() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = DataDir::new(directory.path().to_path_buf());
+        let id = WorkforceId::from(wf_core::id::EventId::of(b"workforce"));
+        let [old, new, inviter] =
+            [1, 2, 3].map(|seed| PrincipalSigner::from_bytes(&[seed; 32]).unwrap());
+        let kept = || data.principal(&id).unwrap().map(|signer| signer.key());
+        let set_aside = |signer: &PrincipalSigner| {
+            let name = format!("{id}.{}.key", signer.key().fmt_short());
+            read_secret(&data.keys().join(name)).unwrap()
+        };
+        data.store_principal(&id, &old).unwrap();
+
+        // A join that turns out to be of the same principal keeps their key.
+        data.store_joining_principal(&id, &new).unwrap();
+        data.settle_joining_principal(&id, old.key()).unwrap();
+        assert_eq!(kept(), Some(old.key()));
+        assert!(data.joining_principal(&id).unwrap().is_none());
+
+        // One with the new key makes it the one that is kept, however often it is ended.
+        data.store_joining_principal(&id, &new).unwrap();
+        for _ in 0..2 {
+            data.settle_joining_principal(&id, new.key()).unwrap();
+            assert_eq!(kept(), Some(new.key()));
+        }
+        assert!(data.joining_principal(&id).unwrap().is_none());
+        assert_eq!(set_aside(&old), Some(old.to_bytes()));
+
+        // One as a device of somebody whose key is not here leaves none.
+        data.settle_joining_principal(&id, inviter.key()).unwrap();
+        assert_eq!(kept(), None);
+        assert_eq!(set_aside(&new), Some(new.to_bytes()));
     }
 
     #[test]

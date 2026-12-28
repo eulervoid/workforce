@@ -335,6 +335,21 @@ impl Actor {
             Actor::Agent { agent, .. } => agent.principal,
         }
     }
+
+    /// The same actor, of `principal`.
+    pub(crate) fn with_principal(&self, principal: PrincipalKey) -> Self {
+        match self {
+            Actor::Principal(_) => Actor::Principal(principal),
+            Actor::Daemon(_) => Actor::Daemon(principal),
+            Actor::Agent { agent, session } => Actor::Agent {
+                agent: AgentId {
+                    principal,
+                    name: agent.name.clone(),
+                },
+                session: *session,
+            },
+        }
+    }
 }
 
 /// A principal-signed authority statement. It travels inside an ordinary device-signed event so

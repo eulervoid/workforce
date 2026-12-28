@@ -481,6 +481,17 @@ pub fn member_invited_by(
     invited_by(state, signer, kind, seed)
 }
 
+/// An invite that replaces the removed key `principal`, signed by `signer`, and its secret, made
+/// from `seed`.
+pub fn replacement_invited_by(
+    state: &State,
+    signer: &PrincipalSigner,
+    principal: PrincipalKey,
+    seed: [u8; 32],
+) -> (EventBody, InviteSigner) {
+    invited_by(state, signer, InviteKind::Replacement { principal }, seed)
+}
+
 /// An invite for another device of `signer`, and its secret, made from `seed`.
 pub fn device_invited_by(
     state: &State,
@@ -1398,6 +1409,33 @@ pub fn golden_forking_state() -> State {
     state
 }
 
+/// A member whose key was removed and replaced goes on, on the device they had: what neither of the
+/// other golden states reaches.
+pub fn golden_replaced_state() -> State {
+    let fixture = Fixture::new(1);
+    let (founder, member) = (&fixture.founder, &fixture.member);
+    let (laptop, phone) = (&fixture.devices[0], &fixture.member_device);
+    let mut state = fixture.state();
+    let mut log = vec![fixture.genesis.clone()];
+    log.push(fixture.apply_as_member(&mut state, 2_000, define_agent("coder")));
+    let removals = [
+        removal(founder, fixture.workforce(), laptop.key(), phone.key()),
+        member_removal(founder, fixture.workforce(), laptop.key(), member.key()),
+    ];
+    for (now_ms, body) in (3_000..).zip(removals) {
+        log.push(fixture.apply(&mut state, 0, now_ms, body));
+    }
+    let (body, secret) = replacement_invited_by(&state, founder, member.key(), [6; 32]);
+    let invite = fixture.apply(&mut state, 0, 3_002, body);
+    log.push(invite.clone());
+    let new_key = PrincipalSigner::from_bytes(&[55; 32]).unwrap();
+    let joined = fixture.join_member(&state, phone, &new_key, &invite, &secret, 3_003);
+    state.receive(joined.clone(), Trust::Untrusted).unwrap();
+    log.push(joined);
+    state.refold(&log);
+    state
+}
+
 /// Whether a test that needs more than any sandbox allows (such as a sandbox of its own) is skipped
 /// here, saying why: in the nono of a session or a check, which sets this variable. Such a test starts with
 /// `if skip_in_sandbox("...") { return; }`.
@@ -1508,6 +1546,10 @@ mod tests {
                 )
                 .is_some()
         );
+        let replaced = golden_replaced_state();
+        assert!(!replaced.judgement.successors.is_empty());
+        let bindings = &replaced.workforce.as_ref().unwrap().devices;
+        assert!(bindings.values().any(|binding| !binding.after.is_empty()));
         let forking = golden_forking_state();
         assert!(matches!(
             forking.workforce.as_ref().unwrap().fork,

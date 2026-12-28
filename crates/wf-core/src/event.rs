@@ -106,6 +106,10 @@ pub enum InviteKind {
     /// A new member with this handle, a principal of their own, and their first device, by a
     /// `MemberJoined`. Signed by an owner.
     Member { handle: Handle },
+    /// The member who had `principal`, a key that was removed, goes on with a new one: whoever joins
+    /// with it, by a `MemberJoined`, takes over their handle and what waits on them. Signed by an
+    /// owner.
+    Replacement { principal: PrincipalKey },
 }
 
 /// Publishes the public half of an invite key. Signed by the principal the invite binds a device
@@ -118,7 +122,7 @@ pub struct InviteCreated {
     pub expires_ms: u64,
 }
 
-/// Binds the author to the principal of the invite. Always the first event of the author's feed.
+/// Binds the author to the principal of the invite, for what it writes from here on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceBound {
     pub invite: EventId,
@@ -127,7 +131,7 @@ pub struct DeviceBound {
 }
 
 /// Makes the actor a new member, with the handle of the `Member` invite it redeems, and binds the
-/// author to them. Always the first event of the author's feed.
+/// author to them, for what it writes from here on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberJoined {
     pub invite: EventId,
@@ -912,6 +916,7 @@ impl EventBody {
             EventBody::MemberRemoved(signed) => by(signed.signer, "removes a member"),
             EventBody::InviteCreated(signed) => match signed.statement.kind {
                 InviteKind::Member { .. } => by(signed.signer, "invites a member"),
+                InviteKind::Replacement { .. } => by(signed.signer, "replaces a member's key"),
                 InviteKind::Device => None,
             },
             EventBody::Genesis(_)

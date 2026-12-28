@@ -33,7 +33,7 @@ pub const MAX_PENDING_BINDINGS: usize = 64;
 /// Bumped whenever the same log folds to another state than before: a body or a variant this
 /// version learned to read, a changed rule of admission or of the fold. A state folded under
 /// another version is folded again from the log.
-pub const FOLD_VERSION: u32 = 12;
+pub const FOLD_VERSION: u32 = 13;
 
 /// Whether an event's signatures still need checking. The store only holds verified events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +198,9 @@ pub(crate) struct Known {
     pub(crate) author: DeviceKey,
     pub(crate) seq: u64,
     pub(crate) origin: Origin,
+    /// The latest join in its feed up to the event, itself if it is one. None for what a device
+    /// writes by its binding of the genesis, and for history.
+    pub(crate) written_under: Option<EventId>,
 }
 
 /// What a [`State`] needs to take in more events, and nothing else reads: every applied event, as
@@ -207,22 +210,39 @@ pub struct EventIndex {
     pub(crate) known: BTreeMap<EventId, Known>,
     /// Events that some applied event names as its `prev`.
     pub(crate) extended: BTreeSet<EventId>,
-    /// The joins of each device in this workforce: several only when its feed equivocated.
+    /// The joins of each device in this workforce: several when it joined again, or when its feed
+    /// equivocated.
     pub(crate) joins: BTreeMap<DeviceKey, BTreeMap<EventId, Join>>,
     /// Every removal of a device or a member, also one that does not count.
     pub(crate) removals: BTreeMap<EventId, AppliedRemoval>,
     /// The devices the genesis seeded, with whose they are.
     pub(crate) seeded: BTreeMap<DeviceKey, PrincipalKey>,
     pub(crate) owners: OwnerIndex,
+    /// The invites that replace a principal key, with the key.
+    pub(crate) replacement_invites: BTreeMap<EventId, PrincipalKey>,
 }
 
 /// A device bound to a principal: by genesis, or by redeeming an invite.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Binding {
     pub(crate) principal: PrincipalKey,
-    /// The earliest binding wins, so a device bound twice (a cloned join) has one principal on
-    /// every peer.
     pub(crate) stamp: Stamp,
+    /// Whether the device was bound before in its feed.
+    pub(crate) again: bool,
+    /// The removals of the device that it was let in again after.
+    pub(crate) after: BTreeSet<EventId>,
+}
+
+impl Binding {
+    /// Which of two bindings of a device is in effect, on every peer the same: the latest of those
+    /// that bound it again, or else the earliest, for a device bound twice (a cloned join).
+    pub(crate) fn wins_over(&self, other: &Self) -> bool {
+        match (self.again, other.again) {
+            (true, true) => self.stamp > other.stamp,
+            (false, false) => self.stamp < other.stamp,
+            (again, _) => again,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -325,6 +345,8 @@ pub(crate) struct VoidSubjects {
     pub(crate) devices: BTreeMap<DeviceKey, Binding>,
     /// Principals by the `MemberJoined` that made them members.
     pub(crate) members: BTreeMap<PrincipalKey, BTreeSet<EventId>>,
+    /// The invite that each of these `MemberJoined` redeemed.
+    pub(crate) invite_of_member: BTreeMap<EventId, EventId>,
     pub(crate) holds: BTreeMap<EventId, HoldScope>,
 }
 
@@ -367,8 +389,24 @@ pub(crate) struct Workforce {
 }
 
 impl Workforce {
-    pub(crate) fn canonical(&self, principal: &PrincipalKey) -> PrincipalKey {
+    /// The key here of a principal of the parent workforce. It does not depend on what has arrived,
+    /// so admission may ask it, unlike [`State::canonical`].
+    pub(crate) fn key_here(&self, principal: &PrincipalKey) -> PrincipalKey {
         self.aliases.get(principal).copied().unwrap_or(*principal)
+    }
+
+    /// The handle that whoever joins with `invite` gets. None for a device invite.
+    pub(crate) fn handle_by(&self, invite: &EventId) -> Option<&Handle> {
+        match &self.admitted_invite(invite)?.kind {
+            InviteKind::Device => None,
+            InviteKind::Member { handle } => Some(handle),
+            InviteKind::Replacement { principal } => match self.members.get(principal) {
+                Some(member) => Some(&member.handle),
+                None => (self.admitted_joins(principal))
+                    .filter_map(|join| self.void.invite_of_member.get(&join))
+                    .find_map(|invite| self.handle_by(invite)),
+            },
+        }
     }
 
     /// Records `source`: the latest `stamp` wins, and only a readable policy is run.
@@ -544,7 +582,16 @@ impl State {
             .filter(|(principal, _)| self.removal_of_member(**principal).is_none())
     }
 
-    /// Looks a member up by a current key or by a key the member used in the parent workforce.
+    /// The key that whoever had `principal` has now: another when it was replaced, or is of the
+    /// parent workforce.
+    pub(crate) fn canonical(&self, principal: &PrincipalKey) -> PrincipalKey {
+        let key =
+            (self.workforce.as_ref()).map_or(*principal, |workforce| workforce.key_here(principal));
+        self.judgement.successors.get(&key).copied().unwrap_or(key)
+    }
+
+    /// Looks a member up by a current key, by one that was replaced, or by a key the member used in
+    /// the parent workforce.
     /// None for one who was removed.
     pub fn member(&self, principal: &PrincipalKey) -> Option<&Member> {
         self.member_or_former(principal)
@@ -555,12 +602,16 @@ impl State {
     /// As [`State::member`], also one who was removed, with their current key.
     fn member_or_former(&self, principal: &PrincipalKey) -> Option<(PrincipalKey, &Member)> {
         let workforce = self.workforce.as_ref()?;
-        let current = workforce.canonical(principal);
+        let current = self.canonical(principal);
         Some((current, workforce.members.get(&current)?))
     }
 
-    /// What `principal` may do in the workforce. None when they are not a member.
+    /// What `principal` may do in the workforce. None when they are not a member, and for a key that
+    /// was replaced: whoever still has it may do nothing.
     pub fn role_of(&self, principal: &PrincipalKey) -> Option<Role> {
+        if self.judgement.successors.contains_key(principal) {
+            return None;
+        }
         self.member(principal).map(|member| member.role)
     }
 
@@ -582,10 +633,7 @@ impl State {
         let Some(member) = self.member(principal) else {
             return false;
         };
-        let canonical = self
-            .workforce
-            .as_ref()
-            .map_or(*principal, |workforce| workforce.canonical(principal));
+        let canonical = self.canonical(principal);
         self.members()
             .any(|(other, candidate)| *other != canonical && candidate.handle == member.handle)
     }
@@ -704,9 +752,54 @@ impl State {
             .filter_map(|(id, definition)| Some((id, definition.value().as_ref()?)))
     }
 
+    /// The agents of the key that `invite` replaces which `successor`, who joined with it, has not
+    /// defined yet. None for an invite that replaces no key.
+    pub fn agents_to_take_over(
+        &self,
+        invite: EventId,
+        successor: PrincipalKey,
+    ) -> Vec<AgentDefined> {
+        let Some(workforce) = &self.workforce else {
+            return Vec::new();
+        };
+        let Some(InviteKind::Replacement {
+            principal: replaced,
+        }) = workforce.invites.get(&invite).map(|invite| &invite.kind)
+        else {
+            return Vec::new();
+        };
+        let has_defined = |name: &AgentName| {
+            workforce.agents.contains_key(&AgentId {
+                principal: successor,
+                name: name.clone(),
+            })
+        };
+        (workforce.agents.iter())
+            .filter(|(id, _)| id.principal == *replaced && !has_defined(&id.name))
+            .filter_map(|(id, definition)| {
+                let AgentDefinition {
+                    harness,
+                    model,
+                    capabilities,
+                    roles,
+                    autonomy,
+                    instructions,
+                } = definition.value().clone()?;
+                Some(AgentDefined {
+                    name: id.name.clone(),
+                    harness,
+                    model,
+                    capabilities,
+                    roles,
+                    autonomy,
+                    instructions,
+                })
+            })
+            .collect()
+    }
+
     /// What `event` did to `agent`: defined or removed it. `None` for any other event.
     pub fn agent_change<'a>(&self, agent: &AgentId, event: &'a Event) -> Option<AgentChange<'a>> {
-        let workforce = self.workforce.as_ref()?;
         if !self.counts(event) {
             return None;
         }
@@ -717,7 +810,7 @@ impl State {
         } else {
             return None;
         };
-        let principal = workforce.canonical(&event.content.actor.principal());
+        let principal = self.canonical(&event.content.actor.principal());
         (*name == agent.name && principal == agent.principal).then_some(change)
     }
 

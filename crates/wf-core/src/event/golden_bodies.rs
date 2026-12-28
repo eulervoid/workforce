@@ -124,7 +124,7 @@ fn a_new_golden_event_comes_with_a_new_fold_version() {
     );
 }
 
-const GOLDEN_FIXTURE: (u32, &str) = (12, "ipliggguqtqcnjsxhatxkdefhfwd2c67unj3r6kbxgrja66n2kua");
+const GOLDEN_FIXTURE: (u32, &str) = (13, "66fu7ois3re3vjwgr5cuqf6of24yva5yp2kcin6rhm5an5svxvhq");
 
 fn bodies() -> Vec<EventBody> {
     let principal = PrincipalSigner::from_bytes(&[1; 32]).unwrap();
@@ -472,6 +472,17 @@ fn bodies() -> Vec<EventBody> {
             MemberRemoved {
                 principal: PrincipalSigner::from_bytes(&[4; 32]).unwrap().key(),
                 written_by: device.key(),
+            },
+        )),
+        EventBody::InviteCreated(signed_by(
+            &principal,
+            workforce,
+            InviteCreated {
+                kind: InviteKind::Replacement {
+                    principal: PrincipalSigner::from_bytes(&[4; 32]).unwrap().key(),
+                },
+                invite: invite.key(),
+                expires_ms: 5_000,
             },
         )),
         EventBody::BundleCreated(BundleCreated {
