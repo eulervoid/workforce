@@ -173,15 +173,19 @@ pub fn fork(
             })
             .unwrap_or_default()
     };
+    // So that what they wrote with a key they replaced here is theirs in the fork too.
+    let replaced_keys = |principal: &PrincipalKey| -> Vec<PrincipalKey> {
+        (state.replaced_keys(*principal))
+            .map(|(replaced, _)| replaced)
+            .collect()
+    };
     let founder = MemberSeed {
         principal: founder_key.key(),
         handle,
         devices: seed_devices(&own_principal),
-        previous: if args.new_principal {
-            vec![own_principal]
-        } else {
-            Vec::new()
-        },
+        previous: (args.new_principal.then_some(own_principal).into_iter())
+            .chain(replaced_keys(&own_principal))
+            .collect(),
     };
     let members: Vec<MemberSeed> = state
         .members()
@@ -192,7 +196,7 @@ pub fn fork(
             principal: *principal,
             handle: member.handle.clone(),
             devices: seed_devices(principal),
-            previous: Vec::new(),
+            previous: replaced_keys(principal),
         })
         .collect();
     let kept: Vec<PrincipalKey> = std::iter::once(founder.principal)
