@@ -1,6 +1,7 @@
 //! Networking for workforces: the sync protocol over any byte stream, and the iroh
 //! transport that carries it.
 
+mod admission;
 pub mod frame;
 mod git;
 mod gossip;
@@ -10,6 +11,7 @@ mod node;
 mod query;
 mod sync;
 
+pub use admission::{Refusal, admit};
 pub use git::{
     GIT_ALPN, GitError, GitProcess, GitRequest, GitSource, initiate as git_initiate,
     read_git_request, respond as git_respond,

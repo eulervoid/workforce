@@ -139,7 +139,12 @@ fn only_what_the_removal_had_seen_counts_whatever_the_clock_says() {
     assert_eq!(here.void(lost.key()), sorted(&[&backdated, &later]));
     let by = here.state.removal_of(lost.key()).unwrap();
     assert_eq!(
-        (by.by, by.written_by, by.stamp.id, by.stamp.hlc),
+        (
+            by.by(),
+            by.signed.statement.written_by,
+            by.stamp.id,
+            by.stamp.hlc
+        ),
         (
             fixture.founder.key(),
             keeper.key(),
@@ -943,4 +948,78 @@ fn a_lost_merge_of_a_removed_device_is_sent_back_by_any_other() {
     assert!(sent_back(&here).is_empty());
     here.write(keeper, founder, 2_015, fixture.remove_device(0, lost.key()));
     assert_eq!(sent_back(&here), [task]);
+}
+
+#[test]
+fn the_removed_device_can_check_what_the_others_refuse_it_with() {
+    let fixture = Fixture::new(2);
+    let [keeper, lost] = &fixture.devices[..] else {
+        unreachable!()
+    };
+    let there = Peer::new(&fixture);
+    let signed = |body: EventBody| match body {
+        EventBody::DeviceRemoved(signed) => signed,
+        body => panic!("a removal, not {body:?}"),
+    };
+    let by = |signer: &PrincipalSigner, device: &DeviceSigner| {
+        signed(removal(
+            signer,
+            fixture.workforce(),
+            keeper.key(),
+            device.key(),
+        ))
+    };
+    let shows =
+        |signed: &Signed<_>, device: &DeviceSigner| there.state.shows_removal(signed, device.key());
+    let of_lost = by(&fixture.founder, lost);
+    assert!(shows(&of_lost, lost));
+    assert!(!shows(&of_lost, keeper), "it names another device");
+    // A member removes their own devices, and an owner those of every member.
+    assert!(shows(
+        &by(&fixture.founder, &fixture.member_device),
+        &fixture.member_device
+    ));
+    assert!(shows(
+        &by(&fixture.member, &fixture.member_device),
+        &fixture.member_device
+    ));
+    assert!(!shows(&by(&fixture.member, lost), lost));
+    let stranger = PrincipalSigner::from_bytes(&[90; 32]).unwrap();
+    assert!(!shows(&by(&stranger, lost), lost));
+
+    let elsewhere = signed(removal(
+        &fixture.founder,
+        crate::id::WorkforceId::from(EventId::of(b"another workforce")),
+        keeper.key(),
+        lost.key(),
+    ));
+    assert!(!shows(&elsewhere, lost));
+    let mut changed = of_lost;
+    changed.statement.device = keeper.key();
+    assert!(!shows(&changed, keeper), "nobody signed this");
+}
+
+#[test]
+fn a_device_that_knows_of_its_removal_writes_nothing_more_and_cannot_join_again() {
+    let fixture = Fixture::new(2);
+    let [keeper, lost] = &fixture.devices[..] else {
+        unreachable!()
+    };
+    let founder = &fixture.founder;
+    let mut peer = Peer::new(&fixture);
+    let check = |peer: &Peer| {
+        (peer.state).check_actor(lost.key(), &fixture.founder_actor(), &create("late"))
+    };
+    assert_eq!(check(&peer), Ok(()));
+    peer.write(keeper, founder, 2_000, fixture.remove_device(0, lost.key()));
+    let by = "@ada".to_string();
+    assert_eq!(check(&peer), Err(PolicyViolation::AuthorRemoved { by }));
+
+    let (invite, secret) = fixture.invite(&peer.state, 2_001, 99_000);
+    peer.applies(&invite);
+    let proof = (secret.prove(fixture.workforce(), invite.id(), lost.key())).unwrap();
+    assert_eq!(
+        (peer.state).check_join(&invite.id(), lost.key(), &proof, 2_002),
+        Err(JoinRefusal::Removed)
+    );
 }

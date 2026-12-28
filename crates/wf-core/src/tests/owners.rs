@@ -173,7 +173,7 @@ fn an_owner_sets_the_policy_renames_invites_and_removes_the_device_of_a_member()
     assert_eq!(peer.state.name(), Some("by an owner"));
     assert!(peer.state.invite(&invite.id()).is_some());
     let removal = peer.state.removal_of(owners.hoppers.key()).unwrap();
-    assert_eq!(removal.by, grace.key());
+    assert_eq!(removal.by(), grace.key());
     assert!(peer.void(phone.key()).is_empty());
 }
 

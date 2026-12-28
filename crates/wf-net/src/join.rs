@@ -193,6 +193,7 @@ mod tests {
     use crate::log::LogError;
     use wf_core::event::Event;
     use wf_core::identity::Signature;
+    use wf_core::removal::Standing;
     use wf_core::sync::{BatchReceived, Versions};
 
     /// A log for runs that end before the log is asked for anything.
@@ -214,7 +215,7 @@ mod tests {
         fn hear(&self, _: DeviceKey) {
             unimplemented!()
         }
-        async fn is_bound(&self, _: DeviceKey) -> Result<bool, LogError> {
+        async fn standing_of(&self, _: DeviceKey) -> Result<Standing, LogError> {
             unimplemented!()
         }
         async fn check_join(

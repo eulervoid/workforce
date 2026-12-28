@@ -849,7 +849,7 @@ proptest! {
         let unseen = written_after_removal(&simulation.authored, &counting);
         prop_assert!(unseen.is_subset(&void));
         let removed: BTreeSet<DeviceKey> =
-            reference.removals().iter().map(|removal| removal.device).collect();
+            reference.removals().iter().map(|removal| removal.device()).collect();
         let of_removed = simulation.authored.iter().filter(|event| {
             removed.contains(&event.content.author) && void.contains(&event.id())
         });
@@ -982,9 +982,10 @@ fn the_generator_exercises_removals() {
             .count();
         let removals = state.removals();
         mutual += usize::from(removals.iter().any(|one| {
-            removals
-                .iter()
-                .any(|other| one.device == other.written_by && other.device == one.written_by)
+            removals.iter().any(|other| {
+                one.device() == other.signed.statement.written_by
+                    && other.device() == one.signed.statement.written_by
+            })
         }));
         joined_void += (state.void_events())
             .filter(|(device, _)| state.principal_of(device).is_none())

@@ -14,6 +14,7 @@ use wf_core::encoding;
 use wf_core::id::{EventId, HashId, WorkforceId};
 use wf_core::identity::{DeviceKey, DeviceSigner, Signature};
 
+use crate::admission::admit;
 use crate::log::SyncLog;
 use crate::node::{NetError, endpoint_ids};
 
@@ -138,7 +139,7 @@ impl HeadsTopic {
     }
 }
 
-/// Passes on what the topic hears from members until the topic is dropped, which leaves the
+/// Passes on what the topic hears from devices of members that were not removed, until the topic is dropped, which leaves the
 /// gossip topic too. The gossip connection is shared by all topics, so which workforce a sender
 /// belongs to can only be checked here.
 async fn relay_messages<L: SyncLog>(
@@ -159,9 +160,9 @@ async fn relay_messages<L: SyncLog>(
         let Some(heard) = authenticate(topic, &message.content, SystemTime::now()) else {
             continue;
         };
-        if !log.is_bound(heard.device).await.unwrap_or(false) {
+        let Ok(Ok(())) = admit(&log, heard.device).await else {
             continue;
-        }
+        };
         if relay.send(heard).await.is_err() {
             return;
         }

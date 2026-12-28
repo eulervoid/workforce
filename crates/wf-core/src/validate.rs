@@ -290,6 +290,8 @@ pub enum PolicyViolation {
     UnknownSession(SessionId),
     #[error("session {} is not live on this device", .0.short())]
     SessionNotLive(SessionId),
+    #[error("this device was removed by {by}, so nothing written here counts")]
+    AuthorRemoved { by: String },
     #[error("an agent cannot write {0}")]
     AgentCannotWrite(&'static str),
     #[error("a session cannot end another session")]
@@ -440,6 +442,7 @@ impl PolicyViolation {
             | Self::UnknownStep(_)
             | Self::UnknownSession(_)
             | Self::SessionNotLive(_)
+            | Self::AuthorRemoved { .. }
             | Self::AgentCannotWrite(_)
             | Self::SessionEndsAnother
             | Self::SessionFinishesItsTask
@@ -1466,6 +1469,11 @@ impl State {
         let Some(workforce) = &self.workforce else {
             return Ok(());
         };
+        if let Some(removal) = self.removal_of(author) {
+            return Err(PolicyViolation::AuthorRemoved {
+                by: self.principal_label(&removal.by()),
+            });
+        }
         let Actor::Agent { session, .. } = actor else {
             return match body {
                 EventBody::Reviewed(review) if review.verdict == Verdict::Escalate => {

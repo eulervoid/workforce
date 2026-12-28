@@ -8,6 +8,7 @@ use wf_core::id::EventId;
 use wf_core::identity::DeviceKey;
 use wf_core::identity::Signature;
 use wf_core::invite::JoinRefusal;
+use wf_core::removal::Standing;
 use wf_core::sync::{BatchReceived, Versions};
 use wf_net::{LogError, SyncLog};
 use wf_store::{EventStore, Replica};
@@ -70,8 +71,8 @@ impl<S: EventStore + Send> SyncLog for SharedReplica<S> {
 
     fn hear(&self, _: DeviceKey) {}
 
-    async fn is_bound(&self, device: DeviceKey) -> Result<bool, LogError> {
-        Ok(self.lock().state().principal_of(&device).is_some())
+    async fn standing_of(&self, device: DeviceKey) -> Result<Standing, LogError> {
+        Ok(self.lock().state().standing_of(device))
     }
 
     async fn check_join(
