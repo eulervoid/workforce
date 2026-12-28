@@ -957,9 +957,11 @@ fn the_removed_device_can_check_what_the_others_refuse_it_with() {
         unreachable!()
     };
     let there = Peer::new(&fixture);
-    let signed = |body: EventBody| match body {
-        EventBody::DeviceRemoved(signed) => signed,
-        body => panic!("a removal, not {body:?}"),
+    let signed = |body: EventBody| {
+        let EventBody::DeviceRemoved(signed) = body else {
+            panic!("a removal, not {body:?}");
+        };
+        signed
     };
     let by = |signer: &PrincipalSigner, device: &DeviceSigner| {
         signed(removal(

@@ -68,12 +68,10 @@ impl Refusal {
 
     /// What the peer closed `connection` for, if it refused this device.
     pub(crate) fn received(connection: &Connection) -> Option<Self> {
-        match connection.close_reason()? {
-            ConnectionError::ApplicationClosed(close) => {
-                Self::from_close(close.error_code.into_inner(), &close.reason)
-            }
-            _ => None,
-        }
+        let ConnectionError::ApplicationClosed(close) = connection.close_reason()? else {
+            return None;
+        };
+        Self::from_close(close.error_code.into_inner(), &close.reason)
     }
 }
 

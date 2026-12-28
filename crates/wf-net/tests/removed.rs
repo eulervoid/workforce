@@ -87,9 +87,11 @@ async fn sync_git_and_queries_refuse_a_removed_device_and_show_it_the_removal() 
         )
         .unwrap();
 
-    let refused = |error: NetError| match error {
-        NetError::Removed { removal, .. } => assert_eq!(*removal, signed),
-        error => panic!("not told of the removal: {error:?}"),
+    let refused = |error: NetError| {
+        let NetError::Removed { removal, .. } = error else {
+            panic!("not told of the removal: {error:?}");
+        };
+        assert_eq!(*removal, signed);
     };
     refused(
         lost.sync_with(workforce, keeper.local_addr())
