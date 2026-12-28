@@ -577,14 +577,20 @@ impl State {
 
     /// Whether `signed`, which another device sent, shows that `device` was removed, though the
     /// log here may not say so: the others refuse a removed device, so it cannot learn of it from
-    /// the log. It was signed for this workforce by the principal of the device or by an owner.
+    /// the log. It was signed for this workforce by the principal of the device or by an owner,
+    /// and the log does not say by now that it does not count.
     pub fn shows_removal(&self, signed: &Signed<DeviceRemoved>, device: DeviceKey) -> bool {
         let Some(workforce) = self.workforce_id() else {
             return false;
         };
         let may_remove = self.principal_of(&device) == Some(signed.signer)
             || self.is_owner(&signed.signer);
-        signed.statement.device == device && may_remove && signed.verify(Some(workforce)).is_ok()
+        let is_void = !self.is_removed(device)
+            && (self.index.removals.values()).any(|applied| applied.removal.signed == *signed);
+        signed.statement.device == device
+            && may_remove
+            && !is_void
+            && signed.verify(Some(workforce)).is_ok()
     }
 
     /// The void events of each device that has any: those that a removed device wrote outside the

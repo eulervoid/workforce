@@ -8,6 +8,7 @@
 //! keys/principal.token        the token that makes a connection act as the principal
 //! <workforce>/principal.key   the principal key of the workforce
 //! <workforce>/store.redb      the store
+//! <workforce>/removal         the signed removal of this machine, once another device showed it
 //! <workforce>/transcripts/    the transcripts of its sessions
 //! <workforce>/git/           wf's bare repository of the workforce
 //! <workforce>/repos/         the agent repositories of its items, and the directories of other sessions
@@ -177,6 +178,12 @@ impl DataDir {
 
     pub fn store(&self, id: &WorkforceId) -> PathBuf {
         self.workforce(id).join(STORE_FILE)
+    }
+
+    /// Where a removal of this machine is kept that the log does not say
+    /// ([`RemovalNotice`](crate::RemovalNotice)).
+    pub fn removal_notice(&self, id: &WorkforceId) -> PathBuf {
+        self.workforce(id).join("removal")
     }
 
     pub fn transcripts(&self, id: &WorkforceId) -> PathBuf {

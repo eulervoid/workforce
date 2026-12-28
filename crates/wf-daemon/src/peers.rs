@@ -9,12 +9,13 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tracing::instrument::WithSubscriber;
+use wf_core::event::DeviceRemoved;
 use wf_core::id::{EventId, WorkforceId};
-use wf_core::identity::DeviceKey;
+use wf_core::identity::{DeviceKey, Signed};
 use wf_core::state::State;
 use wf_net::{Exchange, HeadsTopic, Heard, NetError, Node, Route, SyncLog, heads_digest};
 
-use crate::StorageHandle;
+use crate::{RemovalNotice, StorageHandle};
 
 /// Even without news, ask the other devices how they are doing this often.
 const PERIODIC_ROUND: Duration = Duration::from_secs(60);
@@ -46,6 +47,8 @@ pub enum PeerOutcome {
     /// Nothing was synced, for this reason: the device could not be reached, refused, or runs
     /// another version of wf.
     NoAnswer(String),
+    /// It refused, as this device was removed, by what this says.
+    Removed(Signed<DeviceRemoved>),
 }
 
 impl PeerSync {
@@ -57,6 +60,7 @@ impl PeerSync {
                 rejected: report.rejected,
                 route,
             },
+            Err(NetError::Removed { removal, .. }) => PeerOutcome::Removed(*removal),
             Err(error) => PeerOutcome::NoAnswer(crate::explain(&error)),
         };
         Self {
@@ -419,6 +423,7 @@ async fn keep_in_sync(
     storage: StorageHandle,
     device: DeviceKey,
     catch_up: CatchUp,
+    notice: RemovalNotice,
     kick: Arc<Notify>,
 ) {
     let mut heads = storage.watch_heads();
@@ -435,6 +440,8 @@ async fn keep_in_sync(
             }
         };
         let reached = results.iter().all(PeerSync::reached);
+        // Before it counts as tried: once the daemon has caught up, it resumes its sessions.
+        notice.hear(&storage, node.device(), &results).await;
         catch_up.tried(breaks, device, reached);
         backoff.record(reached, Instant::now());
         let mut retry_at = Instant::now() + backoff.wait(Instant::now());
@@ -469,21 +476,30 @@ async fn keep_in_sync(
 }
 
 /// Keeps a workforce in touch with its other devices: one task per device, gossip to announce
-/// our heads and to hear theirs.
+/// our heads and to hear theirs. Once this device knows that it was removed, it dials nobody.
 pub async fn run_peer_loop(
     node: Arc<Node<StorageHandle>>,
     workforce: WorkforceId,
     storage: StorageHandle,
     catch_up: CatchUp,
+    notice: RemovalNotice,
 ) {
+    let mut shown = notice.watch();
     let mut heads = storage.watch_heads();
     let own = node.device();
     let mut syncers: BTreeMap<DeviceKey, (Arc<Notify>, AbortHandle)> = BTreeMap::new();
     let mut tasks = JoinSet::new();
     let mut topic: Option<HeadsTopic> = None;
     loop {
+        let asked = notice.clone();
         let Ok(devices) = storage
-            .with(move |replica| peers_of(replica.state(), own))
+            .with(move |replica| {
+                let state = replica.state();
+                match asked.removed_by(state, own) {
+                    Some(_) => Vec::new(),
+                    None => peers_of(state, own),
+                }
+            })
             .await
         else {
             return;
@@ -505,6 +521,7 @@ pub async fn run_peer_loop(
                         storage.clone(),
                         *device,
                         catch_up.clone(),
+                        notice.clone(),
                         Arc::clone(&kick),
                     )
                     .with_current_subscriber(),
@@ -534,6 +551,8 @@ pub async fn run_peer_loop(
                     break;
                 }
                 _ = tokio::time::sleep(PERIODIC_ROUND) => break,
+                // `notice` keeps the sender, so it is not gone.
+                _ = shown.changed() => break,
                 heard = next_heard(&mut topic) => {
                     let Some(heard) = heard else {
                         topic = None;

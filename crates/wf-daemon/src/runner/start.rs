@@ -291,6 +291,12 @@ impl Daemon {
         }
         drop(self.starts_held.read().await);
         let state = self.snapshot(loaded).await?;
+        if (loaded.removal_notice)
+            .removed_by(&state, self.device())
+            .is_some()
+        {
+            return Err(SessionError::MachineRemoved);
+        }
         if role == SessionRole::Work {
             state.ensure_unblocked(item)?;
         }

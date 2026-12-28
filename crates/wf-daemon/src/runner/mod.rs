@@ -142,6 +142,8 @@ pub enum SessionError {
     Halted,
     #[error("the machine slept, and has not heard from the other devices since")]
     NotCaughtUp,
+    #[error("this machine was removed from the workforce, so it runs no agents for it")]
+    MachineRemoved,
     #[error("the target is not where the log says yet")]
     TargetMoving,
     #[error("there is no branch {0}, the target of the task, yet: `wf inbox` says what to do")]
@@ -330,6 +332,7 @@ impl SessionError {
             | Self::Store(_)
             | Self::Halted
             | Self::NotCaughtUp
+            | Self::MachineRemoved
             | Self::InTarget(_)
             | Self::MissingTarget(_)
             | Self::AwaitingTarget(_)
@@ -375,6 +378,7 @@ impl SessionError {
             | Self::Store(_)
             | Self::Halted
             | Self::NotCaughtUp
+            | Self::MachineRemoved
             | Self::TargetMoving
             | Self::MissingTarget(_)
             | Self::AwaitingTarget(_)

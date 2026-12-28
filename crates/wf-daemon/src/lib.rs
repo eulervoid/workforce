@@ -29,6 +29,7 @@ mod permissions;
 mod processes;
 pub mod proto;
 mod query;
+mod removed;
 mod runner;
 pub mod sandbox;
 mod scrub;
@@ -69,6 +70,7 @@ pub use kept::{
 pub use open_files::raise_open_file_limit;
 pub use panics::{Panics, watch_panics};
 pub use peers::{PeerOutcome, PeerSync, peers_of, sync_all};
+pub use removed::RemovalNotice;
 pub use runner::{
     AutoMerge, MergeProgress, MergeStep, SessionError, copy_session_record, ensure_git_identity,
     session_continues, session_model,
@@ -204,6 +206,8 @@ impl Default for Intervals {
 pub(crate) struct Loaded {
     pub(crate) storage: StorageHandle,
     pub(crate) catch_up: peers::CatchUp,
+    /// What another device showed of the removal of this machine.
+    pub(crate) removal_notice: RemovalNotice,
     pub(crate) merges: runner::MergeQueue,
     /// In merge mode `origin`, the open pull requests this device follows.
     pub(crate) pull_requests: runner::PullRequests,
@@ -230,6 +234,7 @@ async fn go_online_when_needed(
     id: WorkforceId,
     storage: StorageHandle,
     catch_up: peers::CatchUp,
+    notice: RemovalNotice,
 ) {
     let Some((own, mut halted)) = daemon
         .upgrade()
@@ -284,7 +289,7 @@ async fn go_online_when_needed(
     let closed = node.endpoint().closed();
     tokio::select! {
         _ = closed => {}
-        () = peers::run_peer_loop(node, id, storage, catch_up) => {}
+        () = peers::run_peer_loop(node, id, storage, catch_up, notice) => {}
     }
 }
 
@@ -755,16 +760,19 @@ impl Daemon {
             self.serve_on(node, id, &storage);
         }
         let catch_up = peers::CatchUp::new(self.listening_breaks());
+        let removal_notice = RemovalNotice::at(self.launch.data_dir.removal_notice(&id));
         crate::spawn(go_online_when_needed(
             Arc::downgrade(self),
             id,
             storage.clone(),
             catch_up.clone(),
+            removal_notice.clone(),
         ));
         self.ensure_bare_repository(id, &storage).await;
         let entry = Arc::new(Loaded {
             storage,
             catch_up,
+            removal_notice,
             merges: runner::MergeQueue::default(),
             pull_requests: runner::PullRequests::default(),
             commits: commits::Commits::default(),

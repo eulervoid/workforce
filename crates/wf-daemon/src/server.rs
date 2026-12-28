@@ -389,6 +389,7 @@ async fn call(
             let node = daemon.node().await.map_err(|error| Failure::of(&error))?;
             let breaks = loaded.catch_up.breaks();
             let results = sync_all(&node, workforce, peers).await;
+            loaded.removal_notice.hear(storage, own, &results).await;
             for result in &results {
                 loaded
                     .catch_up

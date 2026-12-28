@@ -91,6 +91,51 @@ impl Daemon {
         }
     }
 
+    /// Stops every session of this machine, which was removed. Those still live in the log here end
+    /// as interrupted: to the others they ended with the removal. Their commits stay in the
+    /// repositories here.
+    pub(super) async fn stop_as_removed(
+        self: &Arc<Self>,
+        workforce: WorkforceId,
+        loaded: &Arc<Loaded>,
+    ) {
+        let own = self.device();
+        let live = self
+            .read(loaded, move |state| {
+                state
+                    .live_sessions()
+                    .filter(|session| session.device() == own)
+                    .map(|session| session.id())
+                    .collect::<Vec<SessionId>>()
+            })
+            .await
+            .unwrap_or_default();
+        for session in live {
+            let end = SessionEnd::Interruption(Interruption::Interrupted);
+            match self.finish_session(workforce, loaded, session, end).await {
+                Ok(_) => tracing::info!("session {session}: stopped, this machine was removed"),
+                Err(error) => tracing::warn!(
+                    "could not end session {session} of this machine, which was removed: {}",
+                    crate::explain(&error)
+                ),
+            }
+        }
+        // Those that the log says ended, and those that could not be ended.
+        let running = self.runners.running();
+        let left = self
+            .read(loaded, move |state| {
+                running
+                    .into_iter()
+                    .filter(|session| state.session(*session).is_some())
+                    .collect::<Vec<SessionId>>()
+            })
+            .await
+            .unwrap_or_default();
+        for session in left {
+            self.runners.stop(session, Stop::Now);
+        }
+    }
+
     async fn stop_ended_elsewhere(
         &self,
         workforce: WorkforceId,
