@@ -240,6 +240,29 @@ impl EventIndex {
         Some((first, *joins.get(&first)?))
     }
 
+    /// Whom `device` writes as after the event `prev` of its feed: the principal of the join that
+    /// this branch of the feed starts with, or of the genesis. A key that was bound to two
+    /// principals has a branch for each. All of it is in the causal past of what is written, so
+    /// another binding that arrives does not change it.
+    pub(crate) fn principal_after(
+        &self,
+        device: DeviceKey,
+        prev: Option<EventId>,
+    ) -> Option<PrincipalKey> {
+        let seeded = self.seeded.get(&device).copied();
+        let Some(prev) = prev else {
+            return seeded;
+        };
+        // Only a key bound to two principals needs the walk back to the start of its feed.
+        let principals = self.principals_of(device, |_| true);
+        if principals.len() < 2 {
+            return principals.first().copied();
+        }
+        (self.join_before(prev))
+            .map(|(_, join)| join.principal)
+            .or(seeded)
+    }
+
     /// Whether `applied`, if it counts, takes away the right to write the event `id`: it had not
     /// seen the event, or not the join with an invite of the removed device that the author, or
     /// whoever invited them, came in by.
@@ -587,7 +610,9 @@ impl Workforce {
         (self.holds.get(hold).map(|hold| hold.scope)).or_else(|| self.void.holds.get(hold).copied())
     }
 
-    /// The principal of a device, by the earliest of all its bindings.
+    /// The principal of a device, by the earliest of all its bindings that have arrived. Another
+    /// may still arrive, so admission does not judge an event by it once bindings are taken in:
+    /// [`EventIndex::principal_after`] and [`EventIndex::principals_of`] ask the causal past.
     pub(crate) fn admitted_principal_of(&self, device: &DeviceKey) -> Option<PrincipalKey> {
         [self.devices.get(device), self.void.devices.get(device)]
             .into_iter()

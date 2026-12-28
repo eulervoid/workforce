@@ -856,8 +856,8 @@ impl State {
     fn check_author(&self, event: &Event) -> Result<(), Invalid> {
         let content = &event.content;
         let workforce = self.workforce.as_ref().expect("checked by the caller");
-        let principal = workforce
-            .admitted_principal_of(&content.author)
+        let principal = (self.index)
+            .principal_after(content.author, content.prev)
             .ok_or(Invalid::UnknownDevice(content.author))?;
         if content.actor.principal() != principal {
             return Err(Invalid::ActorMismatch);
@@ -1121,8 +1121,8 @@ impl State {
                 // A takeover after the lease of the session's device ran out (section 9).
                 let takes_over = matches!(event.content.actor, Actor::Daemon(_))
                     && ended.reason == EndReason::LeaseExpired
-                    && workforce.admitted_principal_of(&session.device())
-                        == workforce.admitted_principal_of(&event.content.author);
+                    && session.agent().principal
+                        == workforce.canonical(&event.content.actor.principal());
                 if elsewhere && !takes_over {
                     Err(Invalid::EndsSessionOfAnotherDevice(ended.session))
                 } else if ended.head.is_some() && (session.role() != SessionRole::Work || elsewhere)
@@ -1264,16 +1264,19 @@ impl State {
         }
     }
 
-    /// Any member places and lifts a hold on the workforce; only its principal one on a device.
+    /// Any member places and lifts a hold on the workforce; only its principal one on a device, by
+    /// the bindings of the device in the causal past of the event.
     fn check_hold_scope(&self, event: &Event, scope: HoldScope) -> Result<(), Invalid> {
         match scope {
             HoldScope::Workforce => Ok(()),
             HoldScope::Device(device) => {
                 let workforce = self.workforce.as_ref().expect("checked by the caller");
-                let principal = workforce
-                    .admitted_principal_of(&device)
-                    .ok_or(Invalid::UnknownDevice(device))?;
-                if principal == workforce.canonical(&event.content.actor.principal()) {
+                let principals =
+                    (self.index).principals_of(device, |join| self.in_causal_past(event, join));
+                if principals.is_empty() {
+                    return Err(Invalid::UnknownDevice(device));
+                }
+                if principals.contains(&workforce.canonical(&event.content.actor.principal())) {
                     Ok(())
                 } else {
                     Err(Invalid::HoldOnAnotherPrincipalsDevice(device))

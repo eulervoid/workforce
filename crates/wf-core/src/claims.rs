@@ -283,12 +283,9 @@ impl State {
     }
 
     /// Whether a daemon on `device` takes over `session` once its device is gone: whether it runs
-    /// on another device of the same principal.
+    /// on another device, for the same principal.
     fn may_take_over(&self, device: DeviceKey, session: &Session) -> bool {
-        session.device() != device
-            && self
-                .principal_of(&device)
-                .is_some_and(|principal| self.principal_of(&session.device()) == Some(principal))
+        session.device() != device && self.principal_of(&device) == Some(session.agent().principal)
     }
 
     /// Refuses a session on `task` in `role` from a daemon on `device` while a live session holds

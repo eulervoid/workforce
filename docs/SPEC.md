@@ -560,7 +560,7 @@ in two kinds.
 most 1 MiB, encoded;
 device signature; workforce; all parents known; `prev` is the author's `seq - 1`; `hlc` above every
 parent's and neither part at its maximum; the author is a bound device and the actor belongs to its
-principal (a `DeviceBound` as the author's first event, with its invite among its deps and a valid
+principal, by the binding that the author's feed starts with on the branch the event continues (a `DeviceBound` as the author's first event, with its invite among its deps and a valid
 proof, binds it; a `MemberJoined` likewise, and makes its actor a member); an agent actor is a defined agent and its session belongs to that agent on that
 device; authority bodies carry a valid principal signature of the event's actor (the founder's for
 `OwnerAdded` and `OwnerRemoved`; for an owner's, that of the founder or of a principal with an
@@ -577,10 +577,10 @@ blank; genesis is signed by its founder from a founder device, with unique princ
 devices; referenced items, sessions and agents exist; the bundle and the dependencies a
 `TaskCreated` names are in the event's causal past; a `SessionUsage` or `SessionTime` is of a session
 of the actor's principal; a `SessionEnded` is by the device of the session, or a takeover by a daemon
-of the same principal (`LeaseExpired`, section 9); a `head` is named only by a work session, from its
+of the principal who started it (`LeaseExpired`, section 9); a `head` is named only by a work session, from its
 own device, at its end or in a comment on its task; a `CheckRun` at submission names a session of its
 task; only a principal writes a `BundleMoved`, and a comment on a bundle is plain; a hold on a device
-is placed and lifted by the device's principal, and the hold a `HoldLifted` lifts is in the event's
+is placed and lifted by the device's principal, by its bindings in the event's causal past, and the hold a `HoldLifted` lifts is in the event's
 causal past; no item links to itself; the comments a `Commented` resolves and the one a
 `MentionsRead` reads up to are in the event's causal past, and so is the item of a `DraftRead`, which
 only a principal writes.
@@ -631,7 +631,9 @@ a verdict records of the round limit. The fold keeps whatever a peer wrote.
   resolved at query time, since resolution depends on what is known.
 * Each target branch has a chain of its own, of the moves and merges that name it (section 10).
 * Handles come from the genesis seeds, and that of a member who joined later from the invite of its
-  earliest `MemberJoined`; a device bound twice resolves to its earliest `DeviceBound`.
+  earliest `MemberJoined`; a device bound twice resolves to its earliest `DeviceBound` or `MemberJoined`. What it wrote on
+  the branch of another binding stays of the principal of that one: admission cannot ask which is the
+  earliest, as an earlier one may still arrive.
 * The workforce's name is a last-writer-wins register: the latest by stamp, from the genesis or a
   `WorkforceRenamed`, so concurrent renames converge.
 * What a session used is a last-writer-wins register per session: the latest `SessionUsage` by
