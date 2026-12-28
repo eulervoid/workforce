@@ -76,6 +76,14 @@ pub struct TaskHeads {
     pub others: Vec<HeadOf>,
 }
 
+fn head_of(session: &crate::session::Session) -> Option<HeadOf> {
+    session.head().map(|commit| HeadOf {
+        session: session.id(),
+        device: session.device(),
+        commit,
+    })
+}
+
 impl State {
     /// The commits that something on a device still needs: the heads of tasks that are not
     /// finished (the holder's, and the others' to keep apart), the commit a task in review
@@ -127,17 +135,21 @@ impl State {
         named
     }
 
+    /// The heads that the work sessions of `item` named, the latest first: the first is where the
+    /// next one starts ([`State::work_head`]).
+    pub fn work_heads(&self, item: TaskId) -> Vec<HeadOf> {
+        let mut named: Vec<&crate::session::Session> = self
+            .sessions_of(item)
+            .filter(|session| session.role() == SessionRole::Work)
+            .collect();
+        named.sort_by_key(|session| std::cmp::Reverse(session.head_order()));
+        named.into_iter().filter_map(head_of).collect()
+    }
+
     /// Where the work on each task that is not archived stands, as the log names the heads.
     pub fn task_heads(&self) -> Vec<TaskHeads> {
         self.live_tasks()
             .map(|item| {
-                let head_of = |session: &crate::session::Session| {
-                    session.head().map(|commit| HeadOf {
-                        session: session.id(),
-                        device: session.device(),
-                        commit,
-                    })
-                };
                 let id = item.id();
                 let work = || {
                     self.sessions_of(id)

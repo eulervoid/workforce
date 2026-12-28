@@ -71,19 +71,23 @@ impl PeerSync {
     }
 }
 
-/// The other bound devices of the workforce.
+/// The other bound devices of the workforce that were not removed. A removed device has none: every
+/// other refuses it.
 pub fn peers_of(state: &State, own: DeviceKey) -> Vec<DeviceKey> {
+    if state.is_removed(own) {
+        return Vec::new();
+    }
     state
         .devices()
+        .filter(|info| info.device != own && info.removed.is_none())
         .map(|info| info.device)
-        .filter(|device| *device != own)
         .collect()
 }
 
 /// Whether the workforce needs the network: another device is bound, or one may join with an
-/// open invite.
+/// open invite. Not on a removed device, which every other refuses.
 pub fn needs_network(state: &State, own: DeviceKey, now_ms: u64) -> bool {
-    !peers_of(state, own).is_empty() || state.has_open_invite(now_ms)
+    !state.is_removed(own) && (!peers_of(state, own).is_empty() || state.has_open_invite(now_ms))
 }
 
 /// How far a daemon got with catching up since its listening last broke off.
