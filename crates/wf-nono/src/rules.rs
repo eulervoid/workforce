@@ -58,6 +58,10 @@ const GROUPS: &[&str] = &[
     "rust_runtime",
 ];
 
+/// The git config of the machine, which nono's `git_config` leaves out: git does nothing when it is
+/// there and cannot be read.
+const SYSTEM_GIT_CONFIG: &str = "/etc/gitconfig";
+
 /// They only refuse to start a command such as `npm` or `cp` directly, as a check may.
 const EXCLUDED_GROUPS: &[&str] = &[
     "dangerous_commands",
@@ -271,6 +275,9 @@ impl Nono {
                 }
             }
             FilesystemKey::ReadFile | FilesystemKey::BypassProtection => {
+                if key == FilesystemKey::ReadFile {
+                    paths.extend(Path::new(SYSTEM_GIT_CONFIG).canonicalize().ok());
+                }
                 if cfg!(target_os = "macos") && self.config.keychain {
                     paths.push(
                         self.machine

@@ -2795,8 +2795,8 @@ themselves. Agents are told with their brief how to find out why something is re
   and MCP servers of its settings), and no other part of `<data>`. The principal's repository is not
   writable.
 * **Read:** system files, tool chains, `<data>/bin`, the git objects the repository borrows, git's
-  global config, the log the output of a check or of `[prepare]` goes to, for `[prepare]` the check
-  worktree, and what the profile allows.
+  global config and `/etc/gitconfig`, the log the output of a check or of `[prepare]` goes to, for
+  `[prepare]` the check worktree, and what the profile allows.
 * **Network:** model APIs, git hosts, package registries and the domains of the principal's profile; wf is
   asked about any other. Tests bind and reach local ports, and Unix sockets they make in the session's
   directory or in the agents' own `TMPDIR`, `/tmp/wf-agents-<uid>`, which is not the principal's, where
