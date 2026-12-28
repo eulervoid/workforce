@@ -285,7 +285,7 @@ pub enum Command {
     Invite(InviteCommand),
     /// Bind this machine to a workforce with an invite code.
     Join(JoinArgs),
-    /// Make a member an owner, or take the role back. Only the founder can.
+    /// Make a member an owner, or take the role back. For the founder.
     ///
     /// An owner sets the policy, renames the workforce and invites members, as the founder does. Only
     /// the founder adds and removes owners.
