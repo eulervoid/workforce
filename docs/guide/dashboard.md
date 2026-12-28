@@ -85,6 +85,7 @@ same way.
   needs them starts once they have.
 * **Needs attention**: the flags of `wf status`, such as stranded and unstaffed tasks.
 * **Devices**: with several machines, when each was last heard from, and `gone` once its lease ran out.
+* **Members**: with several members, who they are and whether each is the founder, an owner or a member.
 
 **The Tasks tab** groups the live tasks by state, bundle or priority, and sorts them by priority,
 creation, merge or state, as `wf task list --sort` does. Each row has the task's steps and priority.
@@ -434,7 +435,7 @@ A summary of the workforce, and what to do next:
 ```
 $ wf status
 workforce "eulerforce" kjfllqz46iuxrcrez4e4kqnmvkuxdtbupjm7t3a5v5bno6qqniva
-members: @eulervoid (owner)
+members: @eulervoid (founder)
 events: 1,274  heads: 1  pending: 0  agents: 4
 devices: namioka (this)
 daemon: running

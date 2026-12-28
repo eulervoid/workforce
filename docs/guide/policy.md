@@ -23,7 +23,7 @@ knows: every machine goes on with what its version reads, and `wf status` names 
 not. Remove them with `wf policy edit` once no machine needs them, or update wf if a newer one set
 them.
 
-Changing it needs the principal key of an owner. What only one machine should do, such as running
+Changing it needs the principal key of the founder or of an [owner](machines.md#owners). What only one machine should do, such as running
 programs outside the agents' sandbox or calling paid APIs, goes in the
 [machine config](machine-config.md) instead.
 

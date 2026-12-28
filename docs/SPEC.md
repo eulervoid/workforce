@@ -153,7 +153,7 @@ join; start, end or stop a session; list and answer permission requests; machine
 **Principal always means the accountable person**: who owns the keys, whom agents act for, who
 takes a `principal` step of a review or recovery level, whom blockers escalate to. Code, CLI and docs
 say *principal*, never human, user or person. Stages 1 and 2 have one principal; in stage 3 every
-member is a principal, invited by the owner (section 14), and members trust each other.
+member is a principal, invited by an owner (section 14), and members trust each other.
 
 **Everything a workforce holds is open to every member**: the log, all code in wf's repository, the
 transcript of every session, and the work of a session not committed yet. The reason: members work
@@ -164,7 +164,7 @@ invite, and not per item, session or member. What is not of the workforce stays 
 keys, the machine config, and the branches of a principal's own checkout.
 
 * **Principal key** (ed25519): signs authority statements (genesis, policy, invites, joining as a
-  member, removals of devices, fork announcements). One per member of a workforce, at `<wf>/principal.key` on the devices
+  member, removals of devices, adding and removing owners, fork announcements). One per member of a workforce, at `<wf>/principal.key` on the devices
   of that member that have it: `wf init` generates the founder's, `wf join` with a member invite the
   new member's, `wf fork` copies it or, with `--new-principal`, makes a new one. A device joined with
   a device invite never has it, so it cannot invite, remove a device, set policy or fork. *Planned:* a key provider (OS keychain, 1Password, ssh-agent) behind
@@ -215,16 +215,18 @@ Without a daemon the CLI opens the store itself and takes the actor from `WF_SES
 
 | Role | Can do |
 |---|---|
-| `owner` | everything, including policy, the workforce's name, member invites, removing the devices of any member and fork announcements |
+| `founder` | everything an owner does; adding and removing owners; removing the devices of anyone |
+| `owner` | everything a member does; policy, the workforce's name, member invites, removing the devices of members who are not owners, and fork announcements |
 | `member` | items, comments, sessions, reviews, inviting and removing their own devices |
 
-The founder (named in genesis) is the only owner. Membership comes from genesis seeds and from member
+There is one founder, whom the genesis names for good. The founder makes members owners and takes
+the role back (Owners, below). Membership comes from genesis seeds and from member
 invites (`MemberJoined`, section 14); devices are added by binding (section 14). Agents act for their principal with a member's rights, minus
 **guards**, authoring checks against mistakes and shortcuts. Because the daemon decides the actor,
 they hold against an agent in its sandbox, though not against members. An agent cannot:
 
 * write authority or configuration: `Genesis`, `PolicySet`, `WorkforceRenamed`, `InviteCreated`,
-  `DeviceBound`, `MemberJoined`, `DeviceRemoved`, `DeviceProfile`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so
+  `DeviceBound`, `MemberJoined`, `DeviceRemoved`, `OwnerAdded`, `OwnerRemoved`, `DeviceProfile`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so
   it cannot raise its own autonomy, or how much its machine runs);
 * hold work back or let it go on (`HoldPlaced`, `HoldLifted`), move a bundle (`BundleMoved`) or create
   one that is not a draft, or mark mentions or a draft read (`MentionsRead`,
@@ -241,13 +243,46 @@ A principal cannot `Escalate` (it decides instead).
 
 Membership only grows as far as admission is concerned, so "was the author a member at a causally
 earlier point?" stays independent of arrival order. Members trust each other (stage 3): a member's guards are the agents' guards
-above and the owner's rights, nothing per item or per member. **Planned:** more owners
-(`OwnerAdded`, `wf owner add|transfer`).
+above and the rights of its role, nothing per item or per member.
+
+### Owners
+
+So that the others are not stuck while the founder is away, the founder makes members owners with
+`OwnerAdded` (`wf owner add`) and takes the role back with `OwnerRemoved` (`wf owner remove`). An
+owner who is removed stays a member.
+
+**What an owner wrote as one counts only while they held the role, by causal past. The rest is void**
+(section 6, Void events): policies, renames, member invites, fork announcements and the removals of
+others' devices. So such an act counts when
+
+* an `OwnerAdded` of its author that counts is in its causal past, and
+* each `OwnerRemoved` of its author that counts had seen the act, or was itself seen by that
+  `OwnerAdded`, which gave the role again.
+
+What follows from it:
+
+* Everything else the owner writes counts, also after a void act in the same feed: tasks, comments,
+  sessions, reviews, and inviting and removing their own devices.
+* Of an `OwnerAdded` and an `OwnerRemoved` at the same time, the removal wins.
+* A void removal of a device removes nobody, and what that device wrote counts.
+* Whoever joins with a void member invite joins void, with all they write, as with an invite of a
+  removed device. An invite the `OwnerRemoved` had seen stays good until it expires.
+* An owner does not remove the devices of another owner. If they had seen that the other is one, the
+  removal is void; if both happen at the same time, it counts.
+* Only the founder signs these two events, so they are void only when written by a device the
+  founder removed.
+
+Admission asks only whether an `OwnerAdded` of the author is in the causal past of the act, not
+whether it still stands: the addition or a removal the author had seen can be void themselves, which
+a peer may not know yet. Whoever knows that they are no owner is told so before they sign.
+
+A fork starts without owners: whoever founds it is its founder. *Not planned:* handing over the
+founder's place, as the genesis fixes it; a fork makes a new founder.
 
 ### Removing a device
 
 A `DeviceRemoved` takes a device out of the workforce without a fork. A member removes their own
-devices, an owner those of any member, and no device removes itself. The devices that have not
+devices, an owner those of members who are not owners, the founder those of anyone, and no device removes itself. The devices that have not
 heard of it go on serving the removed one until they sync, and the removed one goes on writing. So
 what decides is not when a peer learns of the removal but what the removal had seen:
 
@@ -260,8 +295,8 @@ removal that never saw it.
   later join is void, and with it all that the device that joined writes and whoever it invites;
   otherwise an invite prepared in time would be a way back in. A device that knows of the removal
   refuses the join (`Withdrawn`).
-* **A void removal removes nobody.** Since an owner removes the devices of members and never the
-  other way round, removals are in effect judged from the owner down.
+* **A void removal removes nobody.** Removals are judged from the founder down: first those the
+  founder signed, then who was an owner when, then the others that are not void by either.
 * **Removals that make each other void all count**, as when two devices of one principal remove each
   other at the same time: neither came first, and both are removed. This holds for a circle of any
   length. A third device that one of the two removed meanwhile is not part of the circle: that
@@ -406,10 +441,12 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 32 | `HoldLifted` | `hold: EventId`, the `HoldPlaced` it lifts |
 | 33 | `DraftRead` | `item`: a principal read the draft and leaves it one, for good (section 8). Admitted only from a principal, with `item` in the causal past of the event |
 | 34 | `DeviceRemoved` | `Signed<DeviceRemoved>`: `device`, and `written_by`, the device that writes the event (section 5, Removing a device). Without `written_by`, another device of the signer could write an old signed removal into an event with a smaller causal past, which makes more of what `device` wrote void |
+| 35 | `OwnerAdded` | `Signed<OwnerAdded>`: `principal`, a member, and the `hlc` of the event that carries it, so an old addition cannot give the role again (section 5, Owners) |
+| 36 | `OwnerRemoved` | `Signed<OwnerRemoved>`: `principal`; the `hlc` of the event that carries it, so an old removal cannot take the role again after it was given back; and `written_by`, as in `DeviceRemoved` |
 
 * `Signed<T>` = `statement`, `signer: PrincipalKey`, `signature`.
 * `MemberSeed` = `principal`, `handle`, `devices`, `previous: Vec<PrincipalKey>` (keys the member
-  used in the parent of a fork, so history resolves to the same handle). The founder is `owner`,
+  used in the parent of a fork, so history resolves to the same handle). The founder is `founder`,
   seeds are `member`.
 * `SetChange<T>` = `Add(T)` or `Remove{value, observed: Vec<EventId>}`: a removal lists the adds its
   author saw, so a concurrent add survives (add wins) without an ancestry index.
@@ -525,11 +562,14 @@ device signature; workforce; all parents known; `prev` is the author's `seq - 1`
 parent's and neither part at its maximum; the author is a bound device and the actor belongs to its
 principal (a `DeviceBound` as the author's first event, with its invite among its deps and a valid
 proof, binds it; a `MemberJoined` likewise, and makes its actor a member); an agent actor is a defined agent and its session belongs to that agent on that
-device; authority bodies carry a valid principal signature of the event's actor (an owner's for
-`PolicySet`, `WorkforceRenamed`, `ForkAnnounced` and a `Member` invite, a member's for a `Device`
+device; authority bodies carry a valid principal signature of the event's actor (the founder's for
+`OwnerAdded` and `OwnerRemoved`; for an owner's, that of the founder or of a principal with an
+`OwnerAdded` in the event's causal past, for `PolicySet`, `WorkforceRenamed`, `ForkAnnounced` and a `Member` invite, a member's for a `Device`
 invite and a `DeviceRemoved`); a `DeviceRemoved` names its own author as `written_by` and another
 device as the one it removes, which is bound in the event's causal past, to the signer unless an
-owner signed; a `MemberJoined` redeems a `Member` invite, and its `accepted` names that invite and the
+owner signed, and to the founder only if the founder signed; an `OwnerAdded` or `OwnerRemoved` names
+the `hlc` of its own event and a principal other than the founder, who is a member, or for a removal
+has an `OwnerAdded`, in the event's causal past, and an `OwnerRemoved` its own author as `written_by`; a `MemberJoined` redeems a `Member` invite, and its `accepted` names that invite and the
 author device and is signed by the actor's principal, which is not a member in the event's causal
 past; a `PolicySet`
 or `WorkforceRenamed` names the `hlc` of its own event, and a `WorkforceRenamed` a name that is not
@@ -602,7 +642,8 @@ a verdict records of the round limit. The fold keeps whatever a peer wrote.
   are the same as one, and they converge in any order.
 
 **Void events.** An event can be void: what a removed device wrote that the removal had not seen, and
-what came in by its invites after the removal (section 5, Removing a device).
+what came in by its invites after the removal (section 5, Removing a device); and what was written as
+an owner by who was none, with what came in by a member invite among it (section 5, Owners).
 
 * **Admission does not ask.** A void event is admitted, stored and relayed as any other, so admission
   stays independent of arrival order and gets no stricter. The fold leaves out what it says.
@@ -3085,6 +3126,7 @@ until then),
 wf [--open <id>]                                    # the dashboard at a terminal; piped, the help
 wf init | status [--refold] | stats [agents | tasks] | members | log [--follow] [<id>] | export | import [--resign [--other-devices-stopped]] <file>
 wf rename <name>                                    # owners
+wf owner add | remove <member>                      # the founder
 wf policy show | edit | apply <file> | preset <barebones|simple|automated>
 wf task add [--open | --draft] [--bundle <bundle>] [--target <branch>] [--depends-on <task>]... | list [--sort priority|created|merged|state] [--group-by bundle|state|readiness|label|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
 wf task edit <task> [--target <branch> | --no-target]       # as wf bundle edit; and the flags of add
@@ -3226,7 +3268,7 @@ actions write the same events as the commands. Four tabs, each a list with a det
   approved work in the merge (MERGE CHECKS: the check running and for how long, or the task it waits
   behind, while there is any), the open pull requests in merge mode `origin` (AT ORIGIN: what each
   waits for and its URL; `b` opens it in the browser), the commits work waits for, the `wf status` flags,
-  and the devices with when each was last seen.
+  the devices with when each was last seen, and with several members who they are and their roles.
 * **Tasks:** grouped by bundle, state, priority, filtered by readiness, title or id, or searched in full text (`//`). By
   bundle, each bundle is a row of its own with its state, priority and progress, its members under
   it; its detail is `wf bundle show`, and the keys that move, edit and comment act on it (`n` on it
@@ -3295,6 +3337,6 @@ itself (the wheel, `ctrl+h`/`ctrl+l`), where the commands wrap the text in its c
 | M3.1 | Secret brokering, `[[merge.after]]`, merges placed on the device that reviewed, overlap notifications from touched files | |
 | M4 | Hybrid search; decisions as a kind of item, if needed | |
 | M5 | Several principals (**stage 3**): member invites, the inbox per principal | built |
-| M5.1 | Threads, scopes, `wf attach`, review requests to a principal, more owners | |
+| M5.1 | Threads, scopes, `wf attach`, review requests to a principal | |
 | M6 | `seen` and compaction | |
 | M7 | Donors (**stage 4**): revocation, rate limits, sandboxing, transcript publishing, governance | |
