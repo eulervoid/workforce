@@ -644,6 +644,14 @@ async fn a_member_goes_on_with_a_new_key_on_the_machine_they_had() {
     let (_, workforce) = wf_cli::workspace::require_workforce(&bob.wf.repository).unwrap();
     let key_of_bob = || bob.data().principal(&workforce).unwrap().unwrap().key();
     let old_key = key_of_bob();
+
+    // As far as this machine knows it was not removed. Tried before the removal, as the daemon may
+    // learn of that by itself at any moment after it.
+    let invite = ada.json(&["invite", "device"]).await;
+    let code = invite["code"].as_str().unwrap();
+    let error = bob.fail(&["join", code, "--name", "bobs-desk"]).await;
+    assert!(error.contains("wf sync"), "{error}");
+
     bob.json(&["agent", "add", "coder", "--harness", "claude-code"])
         .await;
     let task = ada
@@ -671,8 +679,6 @@ async fn a_member_goes_on_with_a_new_key_on_the_machine_they_had() {
     assert!(error.contains("is taken"), "{error}");
     let code = invite["code"].as_str().unwrap();
     // The machine learns of its removal from whoever refuses it.
-    let error = bob.fail(&["join", code, "--name", "bobs-desk"]).await;
-    assert!(error.contains("wf sync"), "{error}");
     bob.fail(&["sync"]).await;
 
     let joined = bob.json(&["join", code, "--name", "bobs-desk"]).await;
