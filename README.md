@@ -1,14 +1,31 @@
 # workforce (`wf`)
 
+**Run a team of coding agents across your own machines, from your terminal, and decide what gets merged.**
+
 <p align="center"><img src="docs/images/demo.gif" alt="The wf dashboard at work: four tasks wait, three agents start on them and the tasks turn active, the agents' live transcripts and the Agents tab show them working, the principal reads the diff of a submission and approves it, a second approval unblocks the last task, and an agent starts on it" width="100%"></p>
 
-Workforce (`wf`) coordinates coding agents working on a git repository across machines.
-You write down the work as **tasks**. A daemon on your machine starts **agents** (Claude Code, opencode, Codex, Gemini CLI) on them, each in its own clone of the repository,
-on the task's own branch. You answer their questions, review what they submit, and
-approved work is merged into your target branch.
+One coding agent in a terminal is easy to follow. With several, you have to remember which one waits
+for an answer, keep them out of each other's files, and review more code than you can keep up with.
 
-Everything that happens is an event in a signed log that every machine of yours keeps a copy of and
-syncs peer to peer. There is no server and no account: wf runs from your terminal.
+With `wf` you write down the work as **tasks**. A daemon on your machine starts **agents** (Claude Code,
+opencode, Codex, Gemini CLI) on them, each in its own clone of the repository, on the task's own
+branch. Their questions and submissions come to one inbox. You review, or have another agent review,
+and approved work is merged into your target branch.
+
+- **Your machines work as one.** Your laptop, desktop and VM share the tasks and all run agents. They
+  sync peer to peer, encrypted end to end: no account, and no server to run. They find each other
+  through the public relays and address lookup of [iroh](https://iroh.computer); you can
+  [run your own relay](docs/guide/machines.md#syncing).
+- **Agents are held in a sandbox.** They run in [nono](https://nono.sh) and cannot read your checkout or
+  write to your home unless you allow it. Of the
+  [supported provider logins](docs/guide/machine-config.md#what-the-login-proxy-does) you pass on, they
+  see only a placeholder.
+- **You can ask why a line is there.** `wf blame src/main.rs:42` goes from a line an agent wrote to its
+  task, the agent's reports and the conversation in which it was written.
+- **Every step is on record.** Tasks, reviews and merges are events in a signed log, and each of your
+  machines keeps a copy.
+
+wf is built with wf: agents write most of its code, as tasks like the ones below.
 
 > [!WARNING]
 > wf is in early, rapid development. Expect breaking changes between versions, including to the
