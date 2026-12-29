@@ -443,8 +443,9 @@ struct WaitLimits {
     poll: Duration,
 }
 
-/// How long a wait for the daemon may take.
-const WAIT_LIMIT: Duration = Duration::from_secs(20);
+/// How long a wait for the daemon may take. It only ends a wait for what never comes: a session takes
+/// more than 20 s on GitHub's macOS runners, where starting a process is slow.
+const WAIT_LIMIT: Duration = Duration::from_secs(60);
 /// How long one `wf` run inside a wait may take.
 const POLL_LIMIT: Duration = Duration::from_secs(10);
 const WAIT_LIMITS: WaitLimits = WaitLimits {
