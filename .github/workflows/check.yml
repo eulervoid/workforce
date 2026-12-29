@@ -31,4 +31,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cmd-format: nix develop -c {0}
+          # The dependencies are built before the tests run, so a failed test does not cost the next run their build.
+          cache-on-failure: true
       - run: nix develop -c just check
